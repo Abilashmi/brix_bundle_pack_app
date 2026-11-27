@@ -1,0 +1,17 @@
+api_version = "2026-07"
+uid = "24e75190-5ab3-ce78-ae32-d373f2b8823b514a9359"
+
+[[extensions]]
+name = "BRIX free gift discount"
+handle = "brix-reward-discount"
+type = "function"
+description = "Makes the reward product BRIX adds at a Progress Bar milestone free once the cart really reaches that milestone."
+
+  [[extensions.targeting]]
+  target = "cart.lines.discounts.generate.run"
+  input_query = "src/cart_lines_discounts_generate_run.graphql"
+  export = "cart-lines-discounts-generate-run"
+
+  [extensions.build]
+  command = ""
+  path = "dist/function.wasm"

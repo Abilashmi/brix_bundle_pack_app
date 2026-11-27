@@ -1,0 +1,12 @@
+node_modules
+build
+.react-router
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-journal
+.shopify
+dist
+playwright-report
+test-results

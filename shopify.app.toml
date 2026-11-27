@@ -1,0 +1,47 @@
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+# Linked to the DEVELOPMENT app "Customprinter1" (not the live Combo Forge / BRIX Convert apps).
+# Never run `shopify app deploy` from this project without explicit approval.
+
+client_id = "1cff28b6ea71f0a392962db10d4ea39e"
+application_url = "https://example.com"
+embedded = true
+name = "Customprinter1"
+
+[build]
+automatically_update_urls_on_dev = true
+
+[webhooks]
+api_version = "2026-07"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled" ]
+  uri = "/webhooks/app/uninstalled"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/scopes_update" ]
+  uri = "/webhooks/app/scopes_update"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app_subscriptions/update" ]
+  uri = "/webhooks/app_subscriptions_update"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+  uri = "/webhooks/compliance"
+
+  # TEMPORARILY OFF: order webhooks need "Protected customer data" access, which is approved
+  # in the Partner dashboard (App > API access requests). Re-enable after approval to test order analytics.
+  # [[webhooks.subscriptions]]
+  # topics = [ "orders/paid" ]
+  # uri = "/webhooks/orders/paid"
+  #
+  # [[webhooks.subscriptions]]
+  # topics = [ "orders/cancelled" ]
+  # uri = "/webhooks/orders/cancelled"
+
+[access_scopes]
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
+scopes = "read_discounts,write_discounts,read_products,read_online_store_pages,write_online_store_pages,read_themes,read_orders"
+
+[auth]
+redirect_urls = [ "https://example.com/api/auth" ]

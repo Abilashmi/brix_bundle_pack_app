@@ -1,0 +1,658 @@
+/* ========== ISOLATION RESET ==========
+   Property-specific only — never `all: unset`/`all: initial`, and never
+   applied outside #cc-root. Protects against the common theme resets that
+   otherwise cascade into our real <button>/<input>/<a> tags (Tailwind
+   preflight-style `button,input{appearance:none}`, `a{color:inherit}`,
+   global `line-height:1`, box-sizing left as content-box, etc.) and cause
+   spacing/appearance to silently break only on specific themes. Does NOT
+   touch font-family — we intentionally inherit the theme's type so our
+   drawer still looks native to the storefront.
+
+   box-sizing only here, deliberately NOT line-height: #cc-root * has
+   ID-level specificity, which would silently outrank this file's own
+   existing class-based line-height rules (e.g. .cc-nav-btn, further down)
+   regardless of source order — a self-inflicted regression, not a
+   theme-leak fix. Every existing box-sizing declaration in this file
+   already uses border-box, so this is purely consistency, not an override. */
+#cc-root,
+#cc-root *,
+#cc-root *::before,
+#cc-root *::after {
+  box-sizing: border-box;
+}
+/* Excludes checkbox/radio inputs — appearance:none on those blanks out the
+   native checkmark/dot with no custom checked-state styling to replace it.
+   Cart Ninja doesn't currently render any native checkbox/radio inputs
+   inside #cc-root (verified against cart_drawer_inline.js), but excluding
+   them here is a zero-cost guard against that regressing silently later. */
+#cc-root button,
+#cc-root input:not([type="checkbox"]):not([type="radio"]),
+#cc-root select,
+#cc-root textarea {
+  -webkit-appearance: none;
+  appearance: none;
+}
+#cc-root a {
+  text-decoration: none;
+}
+
+/* ========== OVERLAY & DRAWER ========== */
+#cc-root {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  /* max possible z-index — escapes any theme stacking context */
+  pointer-events: none;
+}
+
+#cc-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+#cc-overlay.active {
+  pointer-events: auto;
+  opacity: 1;
+}
+
+#cc-backdrop {
+  position: absolute;
+  inset: 0;
+  /* No dimming/blur — the page behind the drawer stays fully visible.
+     Element is kept (not removed) since it's still the click-outside-to-
+     close target; transparent backgrounds still receive click events. */
+  background: transparent;
+}
+
+#cc-drawer {
+  position: absolute;
+  right: 0;
+  top: 0;
+  /* Design → Layout → Drawer width (desktop px / phone %, set on #cc-drawer). */
+  width: var(--cc-d-width, 420px);
+  max-width: 100vw;
+  height: 100%;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  box-shadow: -8px 0 30px rgba(0, 0, 0, 0.15);
+  transform: translateX(100%);
+  transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+#cc-overlay.active #cc-drawer {
+  transform: translateX(0);
+}
+
+/* ========== ANIMATIONS ========== */
+@keyframes cc-shimmer {
+
+  0%,
+  100% {
+    background-position: 0% 0;
+  }
+
+  50% {
+    background-position: 100% 0;
+  }
+}
+
+@keyframes cc-pop {
+  0% {
+    transform: scale(0.8);
+    opacity: 0;
+  }
+
+  50% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes cc-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 var(--cc-fg-color66, rgba(37, 99, 235, 0.4));
+  }
+
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes cc-fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ========== SCROLLBAR HIDE ========== */
+.cc-hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.cc-hide-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+/* ========== NAV ARROWS ========== */
+.cc-nav-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  font-size: 14px;
+  transition: all 0.2s ease;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  flex-shrink: 0;
+  padding: 0;
+  line-height: 1;
+}
+
+.cc-nav-btn:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #1e293b;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+}
+
+/* ========== QUANTITY BUTTONS ========== */
+.cc-qty-btn {
+  width: 28px;
+  height: 28px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-weight: bold;
+  font-size: 16px;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cc-qty-btn:hover {
+  color: #1e293b;
+}
+
+/* ========== ADD/APPLY BUTTONS ========== */
+.cc-add-btn {
+  padding: 10px 16px;
+  font-size: 12px;
+  font-weight: 800;
+  background: #000;
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  box-sizing: border-box;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cc-add-btn:hover {
+  background: #333;
+  transform: scale(1.02);
+}
+
+.cc-upsell-card {
+  transition: all 0.2s ease;
+  background: #fff;
+  border-radius: 14px;
+  border: 1px solid #f1f5f9;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  overflow: hidden;
+  display: flex;
+  box-sizing: border-box;
+}
+
+.cc-upsell-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.1) !important;
+}
+
+/* GRID: Always Square (image on top) */
+.cc-layout-grid {
+  flex-direction: column;
+  text-align: left;
+  padding: 12px;
+  width: 100%;
+}
+
+.cc-layout-grid .cc-upsell-image-wrapper {
+  width: 100%;
+  max-width: 100px;
+  aspect-ratio: 1 / 1;
+  margin-bottom: 8px;
+  background: #f8fafc;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* CAROUSEL: Always Rectangular (image on left) */
+.cc-layout-carousel {
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 20px;
+  width: 100%;
+}
+
+.cc-layout-carousel .cc-upsell-image-wrapper {
+  width: 90px;
+  height: 90px;
+  background: #f8fafc;
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cc-upsell-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.cc-layout-grid .cc-upsell-content {
+  align-items: flex-start;
+  width: 100%;
+}
+
+.cc-layout-carousel .cc-upsell-content {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+}
+
+.cc-carousel-info {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+/* ========== UPSELL TITLE ========== */
+/* Show full product names — wrap at word boundaries, never mid-character. */
+.cc-upsell-title {
+  display: block;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: none;
+}
+
+/* ========== PREMIUM VERTICAL UPSELL CARD ========== */
+/* Fixed-size portrait card for the "vertical" direction + carousel layout —
+   a horizontally-scrolling, snap-aligned row of equal-height cards (image,
+   centered title/price, spacer, pill button pinned to the bottom). */
+.cc-upsell-card--v {
+  width: 176px;
+  min-height: 296px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 16px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  box-sizing: border-box;
+  scroll-snap-align: start;
+  flex-shrink: 0;
+}
+
+.cc-upsell-card--v:hover {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.cc-upsell-v-image {
+  width: 100px;
+  height: 100px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.cc-upsell-v-image img {
+  transition: transform 0.25s ease;
+}
+
+.cc-upsell-card--v:hover .cc-upsell-v-image img {
+  transform: scale(1.03);
+}
+
+.cc-upsell-v-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #1e293b;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cc-upsell-v-price {
+  margin-top: 6px;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cc-upsell-v-price-now {
+  font-size: 14px;
+  font-weight: 800;
+  color: #10b981;
+}
+
+.cc-upsell-v-price-compare {
+  font-size: 12px;
+  color: #94a3b8;
+  text-decoration: line-through;
+}
+
+.cc-upsell-v-spacer {
+  flex: 1;
+}
+
+/* Upsell variant dropdown (size / colour). !important keeps theme select
+   styles (full-width, tall, uppercase) from blowing up the small card. */
+.cc-upsell-variant {
+  display: block !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-height: 0 !important;
+  height: 30px !important;
+  margin: 6px 0 0 !important;
+  padding: 0 24px 0 8px !important;
+  font-size: 12px !important;
+  line-height: 28px !important;
+  text-transform: none !important;
+  letter-spacing: normal !important;
+  color: #1e293b !important;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 8px center !important;
+  border: 1px solid #d1d5db !important;
+  border-radius: 6px !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+/* Slider on phones: full width, no arrows; it slides on its own
+   (cart_drawer_inline.js ccAutoSlideUpsell) and by swipe. */
+@media (max-width: 480px) {
+  #cc-drawer .cc-upsell-track--slider { padding: 0 !important; }
+  #cc-drawer .cc-upsell-track--slider .cc-nav-btn { display: none !important; }
+}
+/* Slider (one product at a time) row: a smaller size picker that doesn't
+   stretch across the middle column. */
+.cc-upsell-card--row .cc-upsell-variant {
+  height: 26px !important;
+  max-width: 180px !important;
+  margin-top: 4px !important;
+  font-size: 11px !important;
+}
+.cc-upsell-variant:focus-visible {
+  outline: 2px solid #2563eb !important;
+  outline-offset: 1px;
+}
+.cc-upsell-variant:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.cc-upsell-compare[hidden] {
+  display: none !important;
+}
+
+.cc-add-btn--v {
+  width: 80%;
+  height: 42px;
+  margin-top: 12px;
+  padding: 0;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cc-add-btn:disabled {
+  opacity: 0.7;
+  cursor: default;
+  transform: none !important;
+}
+
+#cc-upsell-list.cc-dragging {
+  cursor: grabbing;
+  scroll-snap-type: none;
+  user-select: none;
+}
+
+#cc-upsell-list:focus-visible {
+  outline: 2px solid #1a9de0;
+  outline-offset: 2px;
+}
+
+.cc-upsell-card--v:focus-within {
+  outline: 2px solid #1a9de0;
+  outline-offset: 2px;
+}
+
+/* ========== COUPON CARDS ========== */
+/* Sizing (width/padding/font-size) is set inline per-card in cart_drawer_inline.js
+   to match the admin live preview — this rule must not fight it with min/max-width. */
+.cc-coupon-card {
+  scroll-snap-align: start;
+  transition: all 0.2s ease;
+  box-sizing: border-box;
+}
+
+.cc-coupon-card:hover {
+  transform: translateY(-1px);
+}
+
+/* ========== MOBILE ========== */
+/* Phones and small tablets (Shopify themes' own mobile breakpoint): the
+   drawer takes Design → Layout's phone width (% of the screen, default the
+   full width), matching the admin's phone preview. */
+@media (max-width: 749px) {
+  #cc-drawer {
+    left: auto;
+    right: 0;
+    width: var(--cc-m-width, 100%);
+    max-width: 100%;
+    box-shadow: none;
+  }
+}
+
+/* Rotating announcement bar (2+ messages): one message at a time, side
+   arrows. Colours/font come inline from the merchant's settings. */
+#cc-announcement-bar.cc-ann--rotating {
+  display: flex !important;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 6px;
+}
+.cc-ann-track {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.cc-ann-msg {
+  grid-area: 1 / 1;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px);
+  transition: opacity 0.35s ease, transform 0.35s ease, visibility 0s linear 0.35s;
+}
+.cc-ann-msg--on {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 0.35s ease, transform 0.35s ease, visibility 0s;
+}
+.cc-ann-arrow {
+  flex-shrink: 0;
+  background: none !important;
+  border: none !important;
+  color: inherit !important;
+  font: inherit;
+  font-size: 1.4em !important;
+  line-height: 1 !important;
+  padding: 0 6px !important;
+  margin: 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  cursor: pointer;
+  opacity: 0.85;
+  box-shadow: none !important;
+}
+.cc-ann-arrow:hover,
+.cc-ann-arrow:focus-visible {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cc-ann-msg,
+  .cc-ann-msg--on {
+    transition: none;
+    transform: none;
+  }
+}
+
+/* Price details "Details" toggle (renderSummaryHtml): shown only where the
+   merchant folds the price details (Design → Layout: footer .cc-fold-d on
+   desktop, .cc-fold-m on phones); only Total shows until it's tapped, and the
+   footer note opens with the breakdown. */
+#cc-drawer .bxcd-summary__toggle {
+  display: none;
+  align-items: center;
+  gap: 3px;
+  margin: 0 0 0 8px;
+  padding: 2px 8px;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #f8fafc;
+  box-shadow: none;
+  color: #475569;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: normal;
+  text-transform: none;
+  vertical-align: middle;
+  cursor: pointer;
+}
+#cc-drawer .bxcd-summary__toggle svg { flex: none; transition: transform 0.2s ease; }
+#cc-drawer .bxcd-summary--open .bxcd-summary__toggle svg { transform: rotate(180deg); }
+
+/* Desktop / tablet spacing that isn't inline (Design → Layout, desktop set:
+   --cc-d-* on the footer, classes from cart_drawer_inline.js). */
+@media (min-width: 481px) {
+  #cc-drawer-footer .bxcd-summary { row-gap: var(--cc-d-sum-row, 8px); margin-bottom: var(--cc-d-sum-gap, 16px); }
+  #cc-drawer-body.cc-d-no-items-head .cc-items-head { display: none !important; }
+  #cc-drawer-footer.cc-no-note-d .cc-footer-note { display: none !important; }
+  #cc-drawer-footer.cc-fold-d .bxcd-summary__toggle { display: inline-flex; }
+  #cc-drawer-footer.cc-fold-d .bxcd-summary:not(.bxcd-summary--open) .bxcd-summary__detail { display: none; }
+  #cc-drawer-footer.cc-fold-d:not(.cc-summary-open) .cc-footer-note { display: none; }
+}
+
+@media (max-width: 480px) {
+
+  /* Tighter spacing on phones: the drawer's sections are styled inline in
+     cart_drawer_inline.js, so these need !important. */
+  /* Every space below = Cart Editor → Design → Phone layout: --cc-m-* set
+     inline on each bar, the header, body and footer by cart_drawer_inline.js
+     (ccPhoneLayout); the fallbacks are its defaults. Product rows use the
+     --bxcd-m-* ones in brix_cart_ui.css (shared with the preview). */
+  #cc-announcement-bar.cc-ann--rotating { padding: var(--cc-m-pad, 6px) 6px !important; }
+  #cc-drawer #cc-announcement-bar:not(.cc-ann--rotating) { padding-top: var(--cc-m-pad, 6px) !important; padding-bottom: var(--cc-m-pad, 6px) !important; }
+  .cc-ann-arrow { padding: 0 4px !important; font-size: 1.25em !important; }
+  #cc-drawer .cc-drawer-header { padding: var(--cc-m-pad, 10px) 14px !important; }
+  #cc-drawer #cc-countdown-bar { padding: var(--cc-m-pad, 6px) 12px !important; }
+  #cc-drawer-body { padding: var(--cc-m-pad, 10px) !important; --cc-gap: var(--cc-m-gap, 8px) !important; }
+  #cc-drawer .cc-progress-section { padding: var(--cc-m-pb-pad, 2px) 4px !important; }
+  #cc-drawer .cc-progress-head { margin-bottom: var(--cc-m-pb-head-gap, 6px) !important; }
+  #cc-drawer .cc-progress-head p { font-size: var(--cc-m-pb-head-size, 14px) !important; line-height: 1.35 !important; }
+  #cc-drawer-body.cc-m-no-items-head .cc-items-head { display: none !important; }
+  #cc-drawer .cc-coupon-section { padding: 2px 0 !important; }
+  #cc-drawer-footer { padding: var(--cc-m-pad, 10px) 12px calc(var(--cc-m-pad, 10px) + env(safe-area-inset-bottom, 0px)) !important; }
+  #cc-drawer-footer .bxcd-summary { row-gap: var(--cc-m-sum-row, 4px); margin-bottom: var(--cc-m-sum-gap, 8px); }
+  #cc-drawer .cc-footer-note { margin-top: 6px !important; }
+  #cc-drawer-footer.cc-no-note-m .cc-footer-note { display: none !important; }
+
+  /* Folded price details on phones (Design → Layout, footer .cc-fold-m). */
+  #cc-drawer-footer.cc-fold-m .bxcd-summary__toggle { display: inline-flex; }
+  #cc-drawer-footer.cc-fold-m .bxcd-summary:not(.bxcd-summary--open) .bxcd-summary__detail { display: none; }
+  #cc-drawer-footer.cc-fold-m:not(.cc-summary-open) .cc-footer-note { display: none; }
+
+  .cc-upsell-card.cc-layout-carousel {
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .cc-layout-carousel .cc-upsell-image-wrapper {
+    width: 72px;
+    height: 72px;
+  }
+
+  .cc-upsell-card--v {
+    width: 156px;
+    min-height: 270px;
+    padding: 14px;
+  }
+
+  .cc-upsell-v-image {
+    width: 84px;
+    height: 84px;
+  }
+}

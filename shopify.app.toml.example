@@ -1,0 +1,45 @@
+# TEMPLATE — not used by the CLI until you link an app.
+#
+# Do NOT point this at the live Combo Forge or BRIX Convert apps. Link a DEVELOPMENT app instead:
+#     shopify app config link        (choose or create a dev app, then it writes shopify.app.toml)
+# `shopify app dev` against a live app's client_id would rewrite that app's URLs for every
+# merchant, so it is not done. Never run `shopify app deploy`.
+#
+# After linking, make sure the generated file has these webhooks and scopes (no app proxy is needed):
+
+# client_id = "<written by shopify app config link>"
+# name = "BRIX Bundle & Packs"
+# embedded = true
+
+[build]
+automatically_update_urls_on_dev = true
+
+[webhooks]
+api_version = "2026-04"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled" ]
+  uri = "/webhooks/app/uninstalled"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/scopes_update" ]
+  uri = "/webhooks/app/scopes_update"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app_subscriptions/update" ]
+  uri = "/webhooks/app_subscriptions_update"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+  uri = "/webhooks/compliance"
+
+  [[webhooks.subscriptions]]
+  topics = [ "orders/paid" ]
+  uri = "/webhooks/orders/paid"
+
+  [[webhooks.subscriptions]]
+  topics = [ "orders/cancelled" ]
+  uri = "/webhooks/orders/cancelled"
+
+[access_scopes]
+scopes = "read_discounts,write_discounts,read_products,read_online_store_pages,write_online_store_pages,read_themes,read_orders"

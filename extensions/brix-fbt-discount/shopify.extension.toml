@@ -1,0 +1,17 @@
+api_version = "2026-07"
+uid = "182ac90a-183b-1cfc-8789-31c0ff00a115a41a122b"
+
+[[extensions]]
+name = "BRIX bundle offer discount"
+handle = "brix-fbt-discount"
+type = "function"
+description = "Gives the FBT 'buy all together' offer once the cart holds the product and every product recommended with it."
+
+  [[extensions.targeting]]
+  target = "cart.lines.discounts.generate.run"
+  input_query = "src/cart_lines_discounts_generate_run.graphql"
+  export = "cart-lines-discounts-generate-run"
+
+  [extensions.build]
+  command = ""
+  path = "dist/function.wasm"

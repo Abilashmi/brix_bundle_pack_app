@@ -1,0 +1,5 @@
+# Theme app extension for the BRIX Bundle & Packs storefront (combo pages + Packs).
+# No `uid` yet: the Shopify CLI writes one the first time this extension is registered.
+name = "BRIX Bundle & Packs"
+type = "theme"
+uid = "e00eb9ca-4c73-c916-25fd-213618b6375d93e75ec3"

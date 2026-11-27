@@ -1,0 +1,56 @@
+# LIVE APP: "The Combo Forge" (real merchants). Pulled from Shopify with `shopify app config link` on 2026-11-25,
+# unchanged except for the [build] section at the end. This is NOT the default config: shopify.app.toml
+# (development app "Customprinter1") is. Commands use this file only with --config combo-forge.
+#
+# Before using it, read docs/PHASE-1-AUDIT.md, Addendum 5:
+#   - Never `shopify app deploy --config combo-forge` without an explicit release decision: a deploy releases this
+#     project's extensions to every store and removes the live app's own `combo-templates` theme extension.
+#   - application_url, webhooks and app_proxy below point at the OLD Combo Forge server (combo-forge.fly.dev /
+#     int.thecomboforge.com). This project's routes differ; change them only together with a hosting switch.
+client_id = "f5c2cbb3e511079397eeaa68d16259ae"
+application_url = "https://combo-forge.fly.dev"
+embedded = true
+name = "The Combo Forge"
+
+[webhooks]
+api_version = "2025-01"
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/orders/create"
+  topics = [ "orders/create" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks"
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/scopes_update"
+  topics = [ "app/scopes_update" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/uninstalled"
+  topics = [ "app/uninstalled" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app_subscriptions/update"
+  topics = [ "app_subscriptions/update" ]
+
+[access_scopes]
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
+scopes = "read_content,read_discounts,read_orders,read_products,read_script_tags,read_themes,write_content,write_discounts,write_orders,write_products,write_script_tags"
+
+[auth]
+redirect_urls = [
+  "https://combo-forge.fly.dev/auth/callback",
+  "https://combo-forge.fly.dev/auth/shopify/callback",
+  "https://combo-forge.fly.dev/api/auth/callback"
+]
+
+[app_proxy]
+url = "https://int.thecomboforge.com"
+subpath = "combo"
+prefix = "apps"
+
+[build]
+# Never let `shopify app dev` move the live app's URLs to a dev tunnel (that would send real merchants to it).
+automatically_update_urls_on_dev = false

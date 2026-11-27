@@ -1,0 +1,67 @@
+{
+  "name": "brix-bundle-packs",
+  "private": true,
+  "scripts": {
+    "build": "react-router build",
+    "dev": "shopify app dev",
+    "start": "react-router-serve ./build/server/index.js",
+    "setup": "prisma generate --schema=prisma/session/schema.prisma && prisma migrate deploy --schema=prisma/session/schema.prisma",
+    "db:schema": "node scripts/apply-schema.mjs",
+    "test": "node scripts/run-tests.mjs",
+    "test:e2e": "playwright test",
+    "lint": "eslint .",
+    "shopify": "shopify",
+    "prisma": "prisma",
+    "test:unit": "vitest run",
+    "check:imports": "node scripts/check-imports.mjs",
+    "test:db": "node --import ./tests/packs/register.mjs tests/integration/db-smoke.mjs"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.19 <22 || >=22.12"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.16.3",
+    "@react-router/dev": "^7.12.0",
+    "@react-router/fs-routes": "^7.12.0",
+    "@react-router/node": "^7.12.0",
+    "@react-router/serve": "^7.12.0",
+    "@shopify/app-bridge-react": "^4.2.4",
+    "@shopify/polaris": "^13.9.5",
+    "@shopify/polaris-icons": "^9.3.1",
+    "@shopify/shopify-app-react-router": "^1.1.0",
+    "@shopify/shopify-app-session-storage-prisma": "^8.0.0",
+    "cheerio": "^1.2.0",
+    "classnames": "^2.5.1",
+    "isbot": "^5.1.31",
+    "mysql2": "^3.22.5",
+    "node-cron": "^3.0.3",
+    "prisma": "^6.16.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "react-router": "^7.12.0",
+    "react-router-dom": "^7.13.0",
+    "recharts": "^3.7.0",
+    "remark-gfm": "^4.0.1",
+    "vite": "^6.3.6",
+    "vite-tsconfig-paths": "^5.1.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.1",
+    "eslint": "^8.57.1",
+    "prettier": "^3.6.2",
+    "vitest": "^3.2.4"
+  },
+  "workspaces": [
+    "extensions/brix-combo-weight-discount",
+    "extensions/brix-packs-discount",
+    "extensions/brix-fbt-discount",
+    "extensions/brix-reward-discount"
+  ],
+  "overrides": {
+    "p-map": "^4.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}

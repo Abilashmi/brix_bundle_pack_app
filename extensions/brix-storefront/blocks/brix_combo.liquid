@@ -1,0 +1,27 @@
+{%- comment -%}
+  BRIX Combo pages — app embed. Loads the combo-page script from this app's own server on
+  Shopify Pages that belong to a published combo template; the script finds its template by
+  the page handle. Loaded only on Shopify Pages so other pages download nothing.
+  The app's address is written by the app into the app metafield brix.app_url when the
+  merchant opens it, so no server address is hard-coded here. Renders nothing until it is set.
+{%- endcomment -%}
+{%- assign brix_app_url = app.metafields.brix.app_url.value | default: '' | remove: ' ' -%}
+{%- if brix_app_url != '' and shop.permanent_domain != blank and request.page_type == 'page' -%}
+  <script src="{{ brix_app_url | append: '/combo-page.js' }}" defer></script>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "BRIX Combo pages",
+  "target": "body",
+  "enabled_on": {
+    "templates": ["*"]
+  },
+  "settings": [
+    {
+      "type": "paragraph",
+      "content": "Shows your combo pages built in BRIX. Turn this on, then publish a combo page from the app."
+    }
+  ]
+}
+{% endschema %}

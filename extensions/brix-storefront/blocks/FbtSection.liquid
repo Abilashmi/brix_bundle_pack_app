@@ -1,0 +1,19 @@
+{% schema %}
+{
+  "name": "FBT Widget",
+  "target": "section",
+  "enabled_on": { "templates": ["product"] },
+  "settings": [
+    {
+      "type": "paragraph",
+      "content": "Drag this block to exactly where you want it on the product page. Design and availability are still controlled from the app's FBT Widget settings page — set placement there to \"Custom\" to stop the app auto-positioning it."
+    }
+  ]
+}
+{% endschema %}
+{%- comment -%} The app writes its own address into the app metafield brix.app_url when the merchant opens it;
+     nothing is hard-coded here. Renders nothing until it is set. {%- endcomment -%}
+{%- assign brix_app_url = app.metafields.brix.app_url.value | default: '' | remove: ' ' -%}
+{%- if brix_app_url != '' -%}
+  {% render 'fbt-widget-render', brix_app_url: brix_app_url %}
+{%- endif -%}

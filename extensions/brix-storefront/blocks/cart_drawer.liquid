@@ -1,0 +1,38 @@
+{%- comment -%}
+  BRIX Cart drawer — app embed. Replaces the theme's cart with the drawer designed in the app's
+  Cart Editor (progress bar with free gifts, coupons, upsells, countdown, image banner, ...).
+  The whole drawer is drawn by assets/cart_drawer_inline.js, which reads its settings from this
+  app's own server (/api/cart-drawer-storefront) at the address the app writes into the app
+  metafield brix.app_url when the merchant opens it. Nothing is hard-coded and nothing is read
+  from any other service. Renders nothing until that address is set.
+{%- endcomment -%}
+{%- assign brix_app_url = app.metafields.brix.app_url.value | default: '' | remove: ' ' -%}
+{%- if brix_app_url != '' and shop.permanent_domain != blank -%}
+  <div id="cc-root" data-shop="{{ shop.permanent_domain }}" data-currency="{{ shop.currency }}" data-api="{{ brix_app_url }}" data-fast-add="{{ block.settings.fast_add }}"></div>
+  {{ 'cart_drawer_inline.css' | asset_url | stylesheet_tag }}
+  {{ 'brix_cart_ui.css' | asset_url | stylesheet_tag }}
+  <script src="{{ 'cart_drawer_inline.js' | asset_url }}" defer></script>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "BRIX Cart drawer",
+  "target": "body",
+  "enabled_on": {
+    "templates": ["*"]
+  },
+  "settings": [
+    {
+      "type": "paragraph",
+      "content": "Shows the cart drawer you design in BRIX → Cart Editor. Turn it off there to bring back your theme's own cart."
+    },
+    {
+      "type": "checkbox",
+      "id": "fast_add",
+      "label": "Fast Add to cart",
+      "default": false,
+      "info": "BRIX handles your theme's Add to cart button itself, so the cart opens as soon as the product is added. Turn on if Add to cart feels slow with this theme."
+    }
+  ]
+}
+{% endschema %}
