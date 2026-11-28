@@ -4,4 +4,5 @@ webhooks_path = "/webhooks/app/uninstalled"
 
 [commands]
 predev = "node scripts/prisma-generate.mjs"
-dev = "npx prisma migrate deploy --schema=prisma/session/schema.prisma && npx react-router dev"
+# scripts/dev.mjs: one session database per app (see the comment there), then react-router dev.
+dev = "node scripts/dev.mjs"

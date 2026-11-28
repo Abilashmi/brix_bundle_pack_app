@@ -44,9 +44,10 @@ npm run check:imports       # every relative import resolves
 | File | App | Use |
 |---|---|---|
 | `shopify.app.toml` (default) | development app "Customprinter1" | `shopify app dev` for everyday testing |
-| `shopify.app.combo-forge.toml` | **live** "The Combo Forge" (real merchants) | only with `--config combo-forge`; read `docs/PHASE-1-AUDIT.md` Addendum 5 first. URL updates on dev are off. |
+| `shopify.app.combo-forge.toml` | **live** "The Combo Forge" (real merchants) | `npm run dev:combo-forge` (= `shopify app dev --config combo-forge`), or the default after `shopify app config use combo-forge` (a per-machine CLI setting, done on the owner's machine 2026-11-27). Dev only changes the dev store (Dev Dashboard app); read `docs/PHASE-1-AUDIT.md` Addendum 5 first. |
 
 ## Rules for this repo
-- Never run `shopify app deploy`, `npm run deploy` or any production deploy from this project without explicit approval. With `--config combo-forge` a deploy is a release to every merchant of the live app.
+- Never run `shopify app deploy`, `npm run deploy` or any production deploy from this project without explicit approval. With `--config combo-forge`, or on a machine where combo-forge is the CLI default, a plain `shopify app deploy` is a release to every merchant of the live app.
+- Each app keeps its own session database (`prisma/session/session-<client id>.sqlite`, created by `scripts/dev.mjs`), so switching apps never reuses the other app's store login.
 - No COD, Shiprocket, AI prompt bar or PHP backend. Do not add calls to any BRIX Convert / Combo Forge host. (The cart drawer was added as the Cart Editor module; its PHP endpoints were rewritten as this app's own routes.)
 - Packs needs the checkout discount Function installed; combo box pricing needs its Function; the cart drawer's free reward gifts need `brix-reward-discount`. They only exist on a store after the extensions are registered with a (dev) app.

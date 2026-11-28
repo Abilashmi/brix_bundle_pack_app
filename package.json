@@ -4,6 +4,7 @@
   "scripts": {
     "build": "react-router build",
     "dev": "shopify app dev",
+    "dev:combo-forge": "shopify app dev --config combo-forge",
     "start": "react-router-serve ./build/server/index.js",
     "setup": "prisma generate --schema=prisma/session/schema.prisma && prisma migrate deploy --schema=prisma/session/schema.prisma",
     "db:schema": "node scripts/apply-schema.mjs",

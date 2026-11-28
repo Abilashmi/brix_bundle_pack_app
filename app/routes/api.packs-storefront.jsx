@@ -30,7 +30,7 @@ import { toNumericId } from '../utils/packs.shared.js';
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, ngrok-skip-browser-warning',
   'Cache-Control': 'public, max-age=15',
 };
 const SHOP_RE = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i;

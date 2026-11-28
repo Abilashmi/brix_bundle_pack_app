@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 
-const script = fs.readFileSync(path.join(process.cwd(), 'extensions', 'cart-drawer', 'assets', 'packs_widget.js'), 'utf8');
+const script = fs.readFileSync(path.join(process.cwd(), 'extensions', 'brix-storefront', 'assets', 'packs_widget.js'), 'utf8');
 
 const tiers = [
   { quantity: 1, name: '', badge: '', discountType: 'none', discountValue: 0 },

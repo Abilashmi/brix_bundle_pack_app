@@ -407,9 +407,224 @@
     return pct + '%';
   }
 
+  function storeRoot() {
+    return (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) || '/';
+  }
+
+  // Dev only: a free ngrok tunnel answers browser requests with its "You are about to visit" page
+  // (no CORS headers, so the Pack never loads) unless they carry this header, which the app's CORS
+  // allows. Other hosts get no extra header, so their requests stay free of a CORS preflight.
+  function withTunnelHeader(url, headers) {
+    try {
+      if (/(^|\.)ngrok(-free)?\.(app|dev|io)$/i.test(new URL(url, window.location.href).hostname)) headers['ngrok-skip-browser-warning'] = '1';
+    } catch (e) { /* not a URL: no extra header */ }
+    return headers;
+  }
+
   function cartAddUrl() {
-    var base = (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) || '/';
-    return base + 'cart/add.js';
+    return storeRoot() + 'cart/add.js';
+  }
+
+  // ── the theme's own cart (BRIX cart drawer off) ──────────────────────────────
+  // A Pack is added with our own /cart/add.js call, so the theme's add-to-cart code never runs and
+  // its cart drawer / cart count only showed the Pack after a page refresh. The BRIX cart drawer
+  // (app embed) watches every /cart/add itself and opens on its own. When it is off or not enabled,
+  // the theme's own cart is refreshed and opened the way that theme does it:
+  //   1. Dawn and Dawn-based themes (<cart-drawer> / <cart-notification> with renderContents): the
+  //      add asks for the theme's cart sections and hands the answer to renderContents, exactly like
+  //      Dawn's product form (it re-renders the drawer / popup and the cart icon, and opens it).
+  //      Dawn set to "cart page": go to the cart page, as Dawn's product form does.
+  //   2. Horizon and other themes on Shopify's standard events (<cart-drawer-component>,
+  //      <cart-items-component>): a shopify:cart:lines-update event with the new cart count.
+  //   3. Any other theme: the usual cart events (CART_EVENTS) already went out. If nothing on the
+  //      page reacted (no cart opened, no cart count changed) and the theme has a cart button, the
+  //      page reloads and that button is clicked once, so the theme's own cart opens with the Pack.
+
+  // true / false once the BRIX cart drawer knows whether it is on; null when its embed isn't on the page.
+  function brixDrawerState() {
+    var known = window.__brixCartDrawerActive;
+    if (known === true || known === false) return Promise.resolve(known);
+    if (!document.getElementById('cc-root')) return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      var done = false;
+      function finish() { if (done) return; done = true; resolve(window.__brixCartDrawerActive === true); }
+      document.addEventListener('brix:drawer:ready', finish);
+      setTimeout(finish, 2500);
+    });
+  }
+
+  // Dawn's product form uses <cart-notification> first, else <cart-drawer>.
+  function dawnCart() {
+    var nodes = document.querySelectorAll('cart-notification, cart-drawer');
+    for (var i = 0; i < nodes.length; i += 1) {
+      if (typeof nodes[i].renderContents === 'function' && typeof nodes[i].getSectionsToRender === 'function') return nodes[i];
+    }
+    return null;
+  }
+
+  function dawnSectionIds(cart) {
+    try {
+      return cart.getSectionsToRender().map(function (section) { return section && section.id ? String(section.id) : ''; }).filter(Boolean);
+    } catch (e) { return []; }
+  }
+
+  // Dawn-family theme set to "cart page": Dawn's <product-form> keeps the cart element it found in
+  // `this.cart` and, with none, goes to window.routes.cart_url after an add. Same decision here.
+  function dawnCartPageUrl() {
+    var form = document.querySelector('product-form');
+    var url = window.routes && window.routes.cart_url;
+    if (!form || !('cart' in form) || form.cart || typeof url !== 'string' || !url) return '';
+    return url;
+  }
+
+  function standardEventsTheme() {
+    return Boolean(document.querySelector('cart-drawer-component, cart-items-component'));
+  }
+
+  // The theme sections to render with the add (Shopify allows 5 per request).
+  function themeCartSections() {
+    var ids = [];
+    var dawn = dawnCart();
+    if (dawn) ids = ids.concat(dawnSectionIds(dawn));
+    Array.prototype.forEach.call(document.querySelectorAll('cart-items-component[data-section-id]'), function (node) {
+      ids.push(node.getAttribute('data-section-id'));
+    });
+    return ids.filter(function (id, i) { return id && ids.indexOf(id) === i; }).slice(0, 5);
+  }
+
+  function fetchSections(ids) {
+    var url = window.location.pathname + '?sections=' + encodeURIComponent(ids.join(','));
+    return fetch(url, { headers: { Accept: 'application/json' } })
+      .then(function (response) { return response.ok ? response.json() : null; });
+  }
+
+  function hasSections(sections, ids) {
+    return Boolean(sections) && ids.length > 0 && ids.every(function (id) { return typeof sections[id] === 'string'; });
+  }
+
+  // Resolves true when Dawn's cart showed the Pack, false when it couldn't (the caller falls back).
+  function refreshDawnCart(cart, added) {
+    var ids = dawnSectionIds(cart);
+    if (!ids.length) return Promise.resolve(false);
+    var ready = hasSections(added && added.sections, ids) ? Promise.resolve(added.sections) : fetchSections(ids);
+    return ready.then(function (sections) {
+      if (!hasSections(sections, ids)) return false;
+      var first = (added && added.items && added.items[0]) || {};
+      var state = {};
+      Object.keys(first).forEach(function (key) { state[key] = first[key]; });
+      state.sections = sections;
+      // Dawn's other cart listeners (cart page items, quantity rules) hear about it like a theme add.
+      if (typeof PUB_SUB_EVENTS !== 'undefined' && PUB_SUB_EVENTS && PUB_SUB_EVENTS.cartUpdate && typeof publish === 'function') {
+        try { publish(PUB_SUB_EVENTS.cartUpdate, { source: 'brix-packs', productVariantId: first.variant_id || first.id, cartData: added }); } catch (e) { /* a theme subscriber threw */ }
+      }
+      cart.renderContents(state);
+      if (cart.classList.contains('is-empty')) cart.classList.remove('is-empty');
+      return true;
+    }).catch(function () { return false; });
+  }
+
+  function cartCount() {
+    return fetch(storeRoot() + 'cart.js', { headers: { Accept: 'application/json' } })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (cart) { return cart && typeof cart.item_count === 'number' ? cart.item_count : null; })
+      .catch(function () { return null; });
+  }
+
+  // Shopify's standard cart event, as Horizon's product form sends it. Sent from the widget (an
+  // element), so listeners that look for a surrounding dialog get a real target.
+  function refreshStandardCart(origin, lines, added, count) {
+    var event = new Event('shopify:cart:lines-update', { bubbles: true, cancelable: true });
+    event.action = 'add';
+    event.context = 'product';
+    event.lines = lines.map(function (line) { return { merchandiseId: 'gid://shopify/ProductVariant/' + line.id, quantity: line.quantity }; });
+    event.promise = Promise.resolve({
+      cart: null,
+      detail: { items: added && added.items, source: 'brix-packs', sourceId: 'brix-packs', itemCount: count, sections: (added && added.sections) || undefined, didError: false },
+    });
+    (origin && origin.isConnected ? origin : document).dispatchEvent(event);
+  }
+
+  var CART_OPENERS = ['#cart-icon-bubble', '.header__icon--cart', '[data-cart-drawer-toggle]', '[data-drawer-toggle*="cart"]', '.js-drawer-open-cart', '.js-cart-toggle',
+    '.site-header__cart', '.header__cart', '[aria-controls*="cart" i]', 'header a[href$="/cart"]', 'a[href$="/cart"]'];
+  var CART_COUNTS = '.cart-count-bubble, [data-cart-count], .cart-count, #CartCount, .cart-counter, .cart__count, .header__cart-count, .site-header__cart-count, .js-cart-count, [data-header-cart-count], .cart-item-count, [data-cart-item-count]';
+
+  // The theme's visible cart button (header cart icon / link), never one of BRIX's.
+  function cartOpener() {
+    for (var i = 0; i < CART_OPENERS.length; i += 1) {
+      var nodes;
+      try { nodes = document.querySelectorAll(CART_OPENERS[i]); } catch (e) { continue; } // selector not supported here
+      for (var j = 0; j < nodes.length; j += 1) {
+        var node = nodes[j];
+        if (node.closest('#cc-root, [data-brix-packs-root], .brix-packs-widget')) continue;
+        if (!node.getClientRects().length) continue;
+        return node;
+      }
+    }
+    return null;
+  }
+
+  function scrollLocked() {
+    try {
+      var body = window.getComputedStyle(document.body);
+      var html = window.getComputedStyle(document.documentElement);
+      return body.overflowY === 'hidden' || body.overflowY === 'clip' || html.overflowY === 'hidden' || html.overflowY === 'clip' || body.position === 'fixed';
+    } catch (e) { return false; }
+  }
+
+  // What shows the cart on the page now: cart counts + the cart button's text, and the scroll lock
+  // drawers put on the page while open.
+  function cartLook() {
+    var opener = cartOpener();
+    var counts = Array.prototype.map.call(document.querySelectorAll(CART_COUNTS), function (node) { return node.textContent; }).join('|');
+    return { text: (counts + '|' + (opener ? opener.textContent : '')).replace(/\s+/g, ' '), locked: scrollLocked() };
+  }
+
+  var REOPEN_KEY = 'brix-packs:open-cart';
+
+  function refreshOtherTheme(before) {
+    setTimeout(function () {
+      var after = cartLook();
+      if ((before && !before.locked && after.locked) || (before && after.text !== before.text)) return; // the theme's cart (or a cart app) reacted
+      if (!cartOpener()) return; // no cart button to open after a reload: leave the page as it is
+      try { window.sessionStorage.setItem(REOPEN_KEY, String(Date.now())); } catch (e) { window.location.assign(storeRoot() + 'cart'); return; }
+      window.location.reload();
+    }, 800);
+  }
+
+  // After refreshOtherTheme's reload: open the theme's cart once, now rendered with the Pack in it.
+  function reopenCartAfterReload() {
+    var at = 0;
+    try {
+      at = Number(window.sessionStorage.getItem(REOPEN_KEY)) || 0;
+      if (at) window.sessionStorage.removeItem(REOPEN_KEY);
+    } catch (e) { return; }
+    if (!at || Date.now() - at > 30000) return;
+    function open() { var node = cartOpener(); if (node) node.click(); }
+    // After the theme's own scripts have set up their cart button.
+    if (document.readyState === 'complete') setTimeout(open, 300);
+    else window.addEventListener('load', function () { setTimeout(open, 300); });
+  }
+
+  // Shows an added Pack in the theme's own cart when the BRIX cart drawer doesn't (see above).
+  function showInThemeCart(origin, lines, added, before) {
+    return brixDrawerState()
+      .then(function (brixOn) {
+        if (brixOn) return null; // the BRIX cart drawer opens on its own
+        var dawn = dawnCart();
+        return (dawn ? refreshDawnCart(dawn, added) : Promise.resolve(false)).then(function (shown) {
+          if (shown) return null;
+          if (!dawn && dawnCartPageUrl()) { window.location.assign(dawnCartPageUrl()); return null; }
+          if (!dawn && standardEventsTheme()) {
+            return cartCount().then(function (count) {
+              if (count === null) refreshOtherTheme(before);
+              else refreshStandardCart(origin, lines, added, count);
+            });
+          }
+          refreshOtherTheme(before);
+          return null;
+        });
+      })
+      .catch(function () { /* the Pack is in the cart; only showing it in the theme's cart failed */ });
   }
 
   function token() {
@@ -2625,8 +2840,11 @@
         });
     }
 
-    function addItems(items) {
-      return fetch(cartAddUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ items: items }) })
+    // sections: theme cart sections rendered with the add (see showInThemeCart), as Dawn does.
+    function addItems(items, sections) {
+      var payload = { items: items };
+      if (sections && sections.length) { payload.sections = sections; payload.sections_url = window.location.pathname; }
+      return fetch(cartAddUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(payload) })
         .then(function (response) {
           return response.json().catch(function () { return null; }).then(function (body) {
             if (!response.ok) throw new Error(cartErrorMessage(response, body));
@@ -2657,7 +2875,10 @@
       state.busy = buyNow ? 'buy' : 'add';
       state.message = null;
       render();
-      var request = buyNow ? buyNowCart(lines) : addItems(lines);
+      // The theme's cart is refreshed after the add unless the BRIX cart drawer is known to be on.
+      var themeCart = !buyNow && window.__brixCartDrawerActive !== true;
+      var before = themeCart ? cartLook() : null;
+      var request = buyNow ? buyNowCart(lines) : addItems(lines, themeCart ? themeCartSections() : []);
       request
         .then(function (result) {
           var detail = { packId: pack.id, quantity: tier.quantity, items: buyNow ? lines : result && result.items, buyNow: Boolean(buyNow) };
@@ -2665,6 +2886,7 @@
           if (buyNow) { state.redirecting = true; window.location.assign(result); return; }
           state.message = { type: 'success', text: bxT('storefront.packs.added_to_cart', 'Added to your cart.') };
           notifyCartUpdated(detail);
+          if (themeCart) showInThemeCart(root, lines, result, before);
         })
         .catch(function (error) {
           state.message = { type: 'error', text: error && error.message && error.message.indexOf('Failed to fetch') < 0 ? error.message : bxT('storefront.packs.offline', 'Could not reach the store. Check your connection and try again.') };
@@ -2766,6 +2988,7 @@
   var root = document.querySelector('[data-brix-packs-root]');
   if (!root || root.getAttribute('data-brix-packs-ready')) return;
   root.setAttribute('data-brix-packs-ready', '1');
+  reopenCartAfterReload(); // a Pack was just added on a theme whose cart only shows it after a reload
 
   var api = (root.getAttribute('data-api') || '').replace(/\/$/, '');
   if (!api && scriptEl && scriptEl.src) {
@@ -3049,7 +3272,7 @@
   // The page product's collections, for Packs used on whole collections (Packs.liquid).
   var collectionIds = (root.getAttribute('data-collection-ids') || '').split(',').map(numericId).filter(Boolean).slice(0, 50);
   var url = endpoint + (endpoint.indexOf('?') >= 0 ? '&' : '?') + 'shop=' + encodeURIComponent(shop) + '&productId=' + encodeURIComponent(productId) + (collectionIds.length ? '&collections=' + collectionIds.join(',') : '') + (preview ? '&preview=1' : '');
-  fetch(url, { headers: { Accept: 'application/json' } })
+  fetch(url, { headers: withTunnelHeader(url, { Accept: 'application/json' }) })
     .then(function (response) { return response.json().then(function (body) { return { ok: response.ok, body: body }; }); })
     .then(function (result) {
       if (!result.ok || !result.body || !result.body.success) { fail((result.body && result.body.error) || 'the Packs service returned an error.'); return; }

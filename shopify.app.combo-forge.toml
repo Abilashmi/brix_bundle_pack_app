@@ -1,12 +1,16 @@
 # LIVE APP: "The Combo Forge" (real merchants). Pulled from Shopify with `shopify app config link` on 2026-11-25,
-# unchanged except for the [build] section at the end. This is NOT the default config: shopify.app.toml
-# (development app "Customprinter1") is. Commands use this file only with --config combo-forge.
+# unchanged except for the [build] section at the end. Since 2026-11-27 the owner develops on this app only: on the
+# owner's machine it is the CLI default (`shopify app config use combo-forge`, stored locally by the CLI, not in
+# git), so plain `shopify app dev` / `shopify app deploy` use THIS file there. Elsewhere shopify.app.toml
+# (development app "Customprinter1") stays the default; `npm run dev:combo-forge` picks this file explicitly.
 #
 # Before using it, read docs/PHASE-1-AUDIT.md, Addendum 5:
 #   - Never `shopify app deploy --config combo-forge` without an explicit release decision: a deploy releases this
 #     project's extensions to every store and removes the live app's own `combo-templates` theme extension.
 #   - application_url, webhooks and app_proxy below point at the OLD Combo Forge server (combo-forge.fly.dev /
 #     int.thecomboforge.com). This project's routes differ; change them only together with a hosting switch.
+#   - `shopify app dev --config combo-forge` is safe for merchants: it builds a dev preview on the dev store only
+#     (Dev Dashboard app). Remove the preview afterwards with `shopify app dev clean --config combo-forge`.
 client_id = "f5c2cbb3e511079397eeaa68d16259ae"
 application_url = "https://combo-forge.fly.dev"
 embedded = true
@@ -52,5 +56,9 @@ subpath = "combo"
 prefix = "apps"
 
 [build]
-# Never let `shopify app dev` move the live app's URLs to a dev tunnel (that would send real merchants to it).
-automatically_update_urls_on_dev = false
+# On (2026-11-27): the app is managed in the Dev Dashboard, where `shopify app dev` updates the app URL only on the
+# chosen dev store ("This change is isolated to the chosen dev store and does not affect the app URL on other stores",
+# shopify.dev/docs/apps/build/cli-for-apps/test-apps-locally). Merchants keep combo-forge.fly.dev. While dev runs,
+# check the Dev Dashboard still shows combo-forge.fly.dev as the app URL. `[build]` is local CLI behaviour and is
+# not part of a deploy.
+automatically_update_urls_on_dev = true

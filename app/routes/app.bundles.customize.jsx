@@ -622,17 +622,32 @@ export const loader = async ({ request }) => {
       };
     });
 
-    const pagesRes = await admin
-      .graphql(
-        `#graphql
-      query getPages { pages(first: 50) { nodes { id handle title } } }`
-      )
-      .then((r) => r.json())
-      .catch((err) => {
-        console.error('[Customize Loader] Pages fetch error:', err);
-        return { data: { pages: { nodes: [] } } };
-      });
-    const shopPages = pagesRes.data?.pages?.nodes || [];
+    const shopPages = [];
+    let pageCursor = null;
+    let hasMorePages = true;
+    try {
+      // Fetch every page so a saved association beyond the first 50 can still
+      // be resolved and shown as the selected option in the save dialog.
+      while (hasMorePages) {
+        const pagesRes = await admin.graphql(`#graphql
+          query getPages($after: String) {
+            pages(first: 100, after: $after) {
+              edges { cursor node { id handle title } }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        `, { variables: { after: pageCursor } });
+        const pagesJson = await pagesRes.json();
+        if (pagesJson.errors?.length) throw new Error(pagesJson.errors.map((e) => e.message).join('; '));
+        const connection = pagesJson.data?.pages;
+        shopPages.push(...(connection?.edges || []).map((edge) => edge.node));
+        hasMorePages = Boolean(connection?.pageInfo?.hasNextPage);
+        pageCursor = connection?.pageInfo?.endCursor || null;
+        if (hasMorePages && !pageCursor) throw new Error('Shopify returned another page without a cursor');
+      }
+    } catch (err) {
+      console.error('[Customize Loader] Pages fetch error:', err);
+    }
 
     console.log(
       `[Customize Loader] Returning ${collections.length} collections, ${products.length} products, ${shopPages.length} pages`
@@ -675,6 +690,10 @@ export const loader = async ({ request }) => {
               id: Number(found.id),
               title: found.name || 'Untitled',
               active: Boolean(found.is_active),
+              // Keep the Shopify page attachment when reopening a saved
+              // combo, so subsequent edits continue targeting that page.
+              page_handle: found.page_handle || null,
+              page_id: found.page_id || null,
               config: (() => { try { return JSON.parse(found.customization_data || '{}'); } catch { return {}; } })(),
               template_type: found.template_type || 'grid',
               shop,
@@ -1942,7 +1961,7 @@ function CustomizeEditor({ onDiscard }) {
     initialTemplate?.page_handle || slugifyTitle(saveTitle)
   );
   const [publishType, setPublishType] = useState(
-    initialTemplate?.page_id ? 'existing' : 'new'
+    initialTemplate?.page_id || initialTemplate?.page_handle ? 'existing' : 'new'
   );
   const [selectedPageId, setSelectedPageId] = useState(
     initialTemplate?.page_id || ''
@@ -1969,7 +1988,7 @@ function CustomizeEditor({ onDiscard }) {
         // (no full remount) could save this template's page pointed at
         // the *previous* template's page, or fall through to creating a
         // brand new page when one already existed.
-        setPublishType(initialTemplate.page_id ? 'existing' : 'new');
+        setPublishType(initialTemplate.page_id || initialTemplate.page_handle ? 'existing' : 'new');
         setSelectedPageId(initialTemplate.page_id || '');
         setTargetPageTitle(initialTemplate.title || 'Untitled Template');
         setTargetPageHandle(initialTemplate.page_handle || slugifyTitle(initialTemplate.title));
@@ -2012,13 +2031,17 @@ function CustomizeEditor({ onDiscard }) {
   // dropdown does manually, so saving without ever touching that dropdown
   // still sends the real page's title/handle rather than a stale guess.
   useEffect(() => {
-    if (publishType !== 'existing' || !selectedPageId || shopPages.length === 0) return;
-    const page = shopPages.find((p) => p.id === selectedPageId);
+    if (publishType !== 'existing' || shopPages.length === 0) return;
+    const page = shopPages.find((p) => p.id === selectedPageId)
+      || (initialTemplate?.page_handle
+        ? shopPages.find((p) => p.handle === initialTemplate.page_handle)
+        : null);
     if (page) {
+      if (selectedPageId !== page.id) setSelectedPageId(page.id);
       setTargetPageTitle(page.title);
       setTargetPageHandle(page.handle);
     }
-  }, [shopPages, publishType, selectedPageId]);
+  }, [shopPages, publishType, selectedPageId, initialTemplate?.page_handle]);
 
   const handleTitleChange = (value) => {
     setSaveTitle(value);

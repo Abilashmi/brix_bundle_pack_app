@@ -216,6 +216,11 @@ export async function action({ request }) {
 
     // ── Update existing template ────────────────────────────────────────────
     if (id) {
+      // Saving ordinary combo changes must not detach the Shopify page. Only
+      // replace the page association when this request explicitly includes a
+      // publish target; choosing a new page intentionally clears page_id until
+      // pageCreate returns the new Shopify ID below.
+      const hasPublishTarget = Boolean(publishParams?.pageInfo);
       // Needed to tell whether this save turns weight pricing off for a
       // template that had it (the Function's config must drop it then).
       const [previousRows] = await db.execute('SELECT customization_data FROM combo_templates WHERE id = ? AND shop_domain = ?', [Number(id), shop]);
@@ -223,13 +228,18 @@ export async function action({ request }) {
       await db.execute(
         `UPDATE combo_templates SET
            shop_domain = ?, name = ?, template_type = ?, status = ?, is_active = ?,
-           customization_data = ?, page_handle = ?, page_id = ?, updated_at = CURRENT_TIMESTAMP
+           customization_data = ?,
+           page_handle = CASE WHEN ? = 1 THEN ? ELSE page_handle END,
+           page_id = CASE WHEN ? = 1 THEN ? ELSE page_id END,
+           updated_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
         [
           shop, name || 'Untitled', template_type || 'grid', status || 'draft', isActive,
           customization_data || '{}',
-          publishParams?.pageInfo?.handle || null,
-          publishParams?.pageInfo?.selectedPageId || null,
+          hasPublishTarget ? 1 : 0,
+          hasPublishTarget ? (publishParams.pageInfo.handle || null) : null,
+          hasPublishTarget ? 1 : 0,
+          hasPublishTarget ? (publishParams.pageInfo.selectedPageId || null) : null,
           Number(id),
         ]
       );

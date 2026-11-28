@@ -43,10 +43,18 @@
      once instead of hiding, re-downloading and popping back in. Stock and
      prices are kept 60 s; the Add button always checks stock fresh. */
   var CACHE=window.__brixFbtCache||(window.__brixFbtCache={});
+  /* Dev only: a free ngrok tunnel answers browser requests with its "You are
+     about to visit" page unless they carry this header (the app's CORS allows
+     it). Other hosts get no extra header, so no CORS preflight. */
+  function jsonHeaders(url){
+    var h={Accept:'application/json'};
+    try{if(/(^|\.)ngrok(-free)?\.(app|dev|io)$/i.test(new URL(url,location.href).hostname))h['ngrok-skip-browser-warning']='1';}catch(e){}
+    return h;
+  }
   function cachedJson(url,ttl){
     var hit=CACHE[url];
     if(hit&&Date.now()-hit.at<(ttl||60000))return hit.promise;
-    var promise=fetch(url,{headers:{Accept:'application/json'}}).then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.json();});
+    var promise=fetch(url,{headers:jsonHeaders(url)}).then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.json();});
     CACHE[url]={at:Date.now(),promise:promise};
     promise.catch(function(){if(CACHE[url]&&CACHE[url].promise===promise)delete CACHE[url];});
     return promise;

@@ -146,6 +146,12 @@
   // so it needs no CORS preflight.
   const API_BASE = String(container.getAttribute('data-api') || '').replace(/\/+$/, '');
   if (!API_BASE) return;
+  // Dev only: a free ngrok tunnel answers browser requests with its "You are about to visit" page
+  // unless they carry this header (the app's CORS allows it). Production hosts get none, so the
+  // settings GET (loadConfig) stays preflight-free there.
+  const TUNNEL_HEADERS = (function () {
+    try { return /(^|\.)ngrok(-free)?\.(app|dev|io)$/i.test(new URL(API_BASE).hostname) ? { 'ngrok-skip-browser-warning': '1' } : {}; } catch (e) { return {}; }
+  })();
   const CONFIG_API = API_BASE + '/api/cart-drawer-storefront?shopdomain=' + encodeURIComponent(SHOP);
   const CLICK_API = API_BASE + '/api/cart-drawer-events?kind=click';
   const SESSION_API = API_BASE + '/api/cart-drawer-events?kind=session';
@@ -551,6 +557,7 @@
         method: 'GET',
         headers: {
           Accept: 'application/json',
+          ...TUNNEL_HEADERS,
         },
       };
 
@@ -3062,6 +3069,7 @@
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
+          ...TUNNEL_HEADERS,
         },
         body: JSON.stringify(payload),
       });
@@ -3076,6 +3084,7 @@
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
+          ...TUNNEL_HEADERS,
         },
         body: JSON.stringify({
           domain: SHOP,
