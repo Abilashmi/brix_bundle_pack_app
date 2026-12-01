@@ -1,5 +1,7 @@
 import { loadComboPageData, loadComboPageDataByHandle } from '../services/combo-page.server';
 import { isStorefrontPaused } from '../services/billing.server';
+import { getShopPlan } from '../services/plan-permissions.server';
+import { hasFeatureAccess } from '../config/plans';
 
 // Public JSON endpoint for the storefront combo-page script
 // (app/routes/combo-page[.]js.jsx) — no admin auth, since the caller is an
@@ -26,9 +28,16 @@ export async function loader({ request }) {
     );
   }
 
-  // Past the plan's monthly orders (Free, or a capped yearly plan) combo pages
-  // pause with the other storefront features; the script then puts the
-  // theme's own page back.
+  // Combo pages are Product Bundles (Lite and Starter): on any other plan the
+  // script gets no data and puts the theme's own page back.
+  if (!hasFeatureAccess(await getShopPlan(shop), 'product_bundles')) {
+    return Response.json(
+      { success: false, error: 'plan_restricted', reason: 'plan_restricted' },
+      { status: 403, headers: CORS_HEADERS }
+    );
+  }
+
+  // Kept for a plan with an order cap (none has one today: unlimited orders).
   if (await isStorefrontPaused(shop)) {
     return Response.json(
       { success: false, error: 'paused', reason: 'order_cap_reached' },

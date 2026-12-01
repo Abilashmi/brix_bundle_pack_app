@@ -1,6 +1,6 @@
 import { getDb } from './db.server';
 import { getShopPlan, canAccessFeature } from './plan-permissions.server';
-import { PLANS } from '../config/plans';
+import { PLANS, planUpgradeRequiredBody } from '../config/plans';
 
 // Shared with api.bundle-templates.jsx's create path so the chat-driven
 // combo flow can't drift from (or bypass) the same Build a Combo plan gate.
@@ -9,7 +9,7 @@ import { PLANS } from '../config/plans';
 export async function checkComboPlanGate(shop) {
   const planKey = await getShopPlan(shop);
   if (!canAccessFeature(planKey, 'build_a_combo')) {
-    return { error: 'Build a Combo requires the Starter plan or higher.', limitReached: true };
+    return { ...planUpgradeRequiredBody('product_bundles', planKey), limitReached: true };
   }
   const comboTemplateLimit = PLANS[planKey]?.comboTemplateLimit;
   if (comboTemplateLimit !== null && comboTemplateLimit !== undefined) {

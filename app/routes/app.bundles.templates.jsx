@@ -4,11 +4,14 @@ import { authenticate } from '../shopify.server';
 import prisma from '../db.server';
 import TemplateManager from '../components/bundles/TemplateManager';
 import { syncComboWeightIfNeeded } from '../services/combo-weight-shopify.server';
+import { lockedModuleState, denyUnlessFeature } from '../services/plan-permissions.server';
 
 /* ─── Action ──────────────────────────────────────────────────────────────── */
 export const action = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
+  const denied = await denyUnlessFeature(shop, 'product_bundles', { admin });
+  if (denied) return denied;
 
   const contentType = request.headers.get('content-type') || '';
   let data = {};
@@ -58,6 +61,7 @@ export const action = async ({ request }) => {
 export const loader = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
+  if (await lockedModuleState(shop, 'product_bundles', admin)) return { locked: true };
 
   let templates = [];
   let discounts = [];

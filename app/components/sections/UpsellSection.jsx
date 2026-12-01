@@ -6,7 +6,8 @@ import { useCartEditor } from '../../context/CartEditorContext';
 import ProductPickerBody from '../shared/ProductPickerBody';
 import { FeatureToggle } from '../shared/FeatureToggle';
 import { ColorField } from './ColorField';
-import { CustomizableLockedSection } from '../plan/PlanGate';
+import { CustomizableLockedSection, LockPill } from '../plan/PlanGate';
+import { usePlan } from '../PlanContext';
 import { useCurrency } from '../CurrencyContext';
 import PairingAssistant from '../shared/PairingAssistant';
 import { toUpsellRule, upsellRuleKey } from '../../utils/pairing.shared';
@@ -157,10 +158,13 @@ export function UpsellSection() {
   const cleanBeforeModeRef = useRef(false);
 
   const aiLoading = aiFetcher.state !== 'idle';
+  const { requireFeature, handleUpgradeRequired, hasFeatureAccess } = usePlan();
+  const aiAllowed = hasFeatureAccess('brix_ai');
 
   useEffect(() => {
     if (!aiFetcher.data || aiFetcher.data === appliedAiDataRef.current) return;
     appliedAiDataRef.current = aiFetcher.data;
+    if (handleUpgradeRequired(aiFetcher.data)) return;
 
     if (aiFetcher.data.success) {
       // generateAiUpsellRules already wrote these directly to the DB (same
@@ -192,6 +196,8 @@ export function UpsellSection() {
   }, [aiFetcher.data]);
 
   const handleModeChange = (mode) => {
+    // AI Recommendations are BRIX AI (Starter): other plans see the upgrade modal.
+    if (mode === 'ai' && !requireFeature('brix_ai')) return;
     if (!isDirty) cleanBeforeModeRef.current = true;
     setConfigMode(mode);
     updateUpsellProducts({ useAI: mode !== 'manual', upsellMode: mode });
@@ -261,6 +267,7 @@ export function UpsellSection() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
                       <span style={{ display: 'flex', flexShrink: 0 }}><Icon source={opt.icon} /></span>
                       <span style={{ fontWeight: 600, fontSize: '14px', color: '#202223' }}>{opt.label}</span>
+                      {opt.value === 'ai' && !aiAllowed && <LockPill featureKey="brix_ai" />}
                     </div>
                     <p style={{ margin: 0, fontSize: '13px', color: '#6d7175', lineHeight: '1.5' }}>{opt.desc}</p>
                   </div>

@@ -342,10 +342,31 @@ function planWantsHistory(plan) {
 // Wording that means "do this for every product", not one pairing.
 const GENERAL_IDEA = /\b(complementary|complement|ideally|in general|generally|always|every (?:product|item|category|page)|all (?:products|items|categories|product pages)|any product|should (?:show|recommend|suggest|display)|at least \d)/i;
 
-// consumeCredit: async () => boolean, called only when the model would be used;
-// false = no AI credit left (yearly plans stop at the monthly credits), words only.
+// aiCredit: the request's AI credit ({ reserve, settle }, see
+// createAiCreditSession in ai-credits.server.js). A credit is reserved only
+// when the model would be used, and kept only when the model's reply turned
+// into at least one rule; an error, a timeout or an unusable reply gives it
+// back. reserve() === false (no credit left): words only, no model.
 // Returns { rules, warnings, question, usedAi, catalogTruncated }.
-export async function suggestRulesFromPrompt(admin, shop, prompt, { maxOffers = 3, consumeCredit } = {}) {
+export async function suggestRulesFromPrompt(admin, shop, prompt, { maxOffers = 3, aiCredit = null } = {}) {
+  let reserved = false;
+  const reserve = async () => {
+    if (!aiCredit) return true;
+    reserved = (await aiCredit.reserve()) !== false;
+    return reserved;
+  };
+  let result;
+  try {
+    result = await buildPromptSuggestions(admin, shop, prompt, { maxOffers, reserve });
+  } catch (error) {
+    if (reserved) await aiCredit.settle(false);
+    throw error;
+  }
+  if (reserved) await aiCredit.settle(Boolean(result.usedAi && result.rules.length));
+  return result;
+}
+
+async function buildPromptSuggestions(admin, shop, prompt, { maxOffers, reserve }) {
   const text = String(prompt || '').trim().slice(0, 2000);
   if (!text) return { rules: [], warnings: [], question: 'Describe which products should be recommended with which.', usedAi: false };
 
@@ -354,8 +375,8 @@ export async function suggestRulesFromPrompt(admin, shop, prompt, { maxOffers = 
 
   let plan = null;
   let usedAi = false;
-  // consumeCredit() === false: no AI credit left this month, words only.
-  const creditOk = process.env.OPENAI_API_KEY && (!consumeCredit || (await consumeCredit()) !== false);
+  // reserve() === false: no AI credit left this cycle, words only.
+  const creditOk = Boolean(process.env.OPENAI_API_KEY) && (await reserve());
   if (creditOk) {
     const messages = buildPlanMessages(text, { catalog, collections });
     const reply = await callLlmWithMeta(messages, { maxTokens: 2500, temperature: 0, json: true, timeoutMs: 45_000 });
@@ -413,14 +434,14 @@ export async function suggestRulesFromPrompt(admin, shop, prompt, { maxOffers = 
 // saved from the last run (fbt_widget_settings.ai_instruction_rules): the
 // model is asked again only when the text or the count changed.
 // Returns { rules, warnings, hash, fromCache, cacheable }.
-export async function resolveFbtInstructions(admin, shop, text, { maxOffers = 3, cached = null, consumeCredit } = {}) {
+export async function resolveFbtInstructions(admin, shop, text, { maxOffers = 3, cached = null, aiCredit = null } = {}) {
   const clean = String(text || '').trim().slice(0, 2000);
   if (!clean) return { rules: [], warnings: [], hash: null, fromCache: false, cacheable: false };
   const hash = instructionsHash(clean, maxOffers);
   if (cached && cached.hash === hash && Array.isArray(cached.rules)) {
     return { rules: cached.rules, warnings: cached.warnings || [], hash, fromCache: true, cacheable: false };
   }
-  const r = await suggestRulesFromPrompt(admin, shop, clean, { maxOffers, consumeCredit });
+  const r = await suggestRulesFromPrompt(admin, shop, clean, { maxOffers, aiCredit });
   const warnings = [...(r.warnings || [])];
   if (!r.rules.length && r.question) warnings.push(r.question);
   // Only worth keeping when something was understood; a model outage should

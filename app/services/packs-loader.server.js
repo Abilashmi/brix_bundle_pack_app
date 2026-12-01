@@ -7,16 +7,22 @@ import { PackError } from './packs.server';
 /**
  * Shared loader prelude for every /app/packs* route: authenticates the admin
  * request (never bypassed), resolves the shop's REAL plan state and currency.
+ * `locked: true` = the plan doesn't include Product Packs: the route loader
+ * must return { locked: true } without loading anything (the app.packs layout
+ * shows the upgrade screen instead of the editor).
  */
 export async function packsRouteContext(request) {
   const { admin, session } = await authenticate.admin(request);
   const planKey = await getShopPlan(session.shop, admin);
+  const planState = getFeatureState(planKey, 'packs');
+  if (planState === 'locked') return { locked: true, admin, shop: session.shop, planKey, planState };
   const currency = await getShopCurrency(admin, session.shop);
   return {
+    locked: false,
     admin,
     shop: session.shop,
     planKey,
-    planState: getFeatureState(planKey, 'packs'),
+    planState,
     currency: { code: currency.code, locale: currency.locale, symbol: currency.symbol },
   };
 }

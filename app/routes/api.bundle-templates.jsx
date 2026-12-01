@@ -1,17 +1,16 @@
 import { authenticate } from '../shopify.server';
 import { getDb } from '../services/db.server';
 import { checkComboPlanGate, createComboTemplate } from '../services/combo-templates.server';
-import { getShopPlan, canPublishFeature } from '../services/plan-permissions.server';
+import { getShopPlan, canPublishFeature, denyUnlessFeature, planUpgradeResponse } from '../services/plan-permissions.server';
 import { syncComboWeightIfNeeded } from '../services/combo-weight-shopify.server';
 import { boxPricingFeature, fixedMeasureFor, isWeightCombo, normalizeWeightPricing } from '../utils/combo-weight.shared.js';
-import { PLANS, getMinPlanForFeature } from '../config/plans';
 
 /**
- * Box-tier-priced combos (pricing_mode 'weight') need a plan
- * (boxPricingFeature): Quantity Box = Starter+, Weight Box / Value Box (and
- * tiers on the older Classic designs) = Growth+. Their pricing is always
- * validated and re-normalized here, so what is stored (and later synced to the
- * checkout Function) is the server's version, never the browser's. Returns
+ * Box-tier-priced combos (pricing_mode 'weight') are part of Product Bundles
+ * (boxPricingFeature maps each template to a feature key that config/plans.js
+ * puts in Lite and Starter). Their pricing is always validated and
+ * re-normalized here, so what is stored (and later synced to the checkout
+ * Function) is the server's version, never the browser's. Returns
  * { customizationData } or { response } to send back.
  */
 async function prepareWeightPricing(shop, customizationData) {
@@ -21,8 +20,7 @@ async function prepareWeightPricing(shop, customizationData) {
   const planKey = await getShopPlan(shop);
   const feature = boxPricingFeature(config.layout);
   if (!canPublishFeature(planKey, feature)) {
-    const plan = PLANS[getMinPlanForFeature(feature)]?.label || 'Pro';
-    return { response: Response.json({ success: false, upgradeRequired: true, feature, error: `This combo template is part of the ${plan} plan. Upgrade to save it.` }, { status: 403 }) };
+    return { response: planUpgradeResponse(feature, planKey) };
   }
   // Each box template is priced by its own measure, whatever was sent
   // (Quantity Box = items, Weight Box = weight, Value Box = value; an older
@@ -135,6 +133,8 @@ export async function action({ request }) {
       return Response.json({ success: false, error: 'Authentication failed: ' + e.message }, { status: 401 });
     }
     const shop = session.shop;
+    const denied = await denyUnlessFeature(shop, 'product_bundles', { admin });
+    if (denied) return denied;
     const db = getDb();
 
     let data;
@@ -299,6 +299,8 @@ export async function action({ request }) {
     } catch (e) {
       return Response.json({ success: false, error: 'Authentication failed' }, { status: 401 });
     }
+    const deniedDelete = await denyUnlessFeature(session.shop, 'product_bundles', { admin });
+    if (deniedDelete) return deniedDelete;
     const data = await request.json();
     const { id } = data;
     if (!id) return Response.json({ success: false, error: 'id required' }, { status: 400 });

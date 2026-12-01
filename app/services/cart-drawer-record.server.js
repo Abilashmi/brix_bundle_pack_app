@@ -11,7 +11,7 @@
 // plan rules, also used by the storefront config (cart-drawer-storefront.server.js).
 import { getDb } from './db.server';
 import { getShopPlan } from './plan-permissions.server';
-import { PLANS, canPublishFeature } from '../config/plans';
+import { canPublishFeature, hasFeatureAccess } from '../config/plans';
 
 function normalizeShopDomain(shopDomain) {
   return (shopDomain || '').toString().trim().toLowerCase();
@@ -101,9 +101,13 @@ export function applyPlanGating(record, planKey, canPublish = canPublishFeature)
   return out;
 }
 
-/** Whether the "Powered by BRIX" line shows: on every plan that can't remove it. */
+/**
+ * Whether the "Powered by BRIX" line shows: on every plan without the
+ * remove_watermark entitlement (Free). Decided from the shop's verified plan,
+ * never from the editor's own watermark setting.
+ */
 export function showWatermarkFor(planKey) {
-  return !(PLANS[planKey] || PLANS.free).watermarkRemovable;
+  return !hasFeatureAccess(planKey, 'remove_watermark');
 }
 
 /** The shop's `cart_drawer` row as stored, or null when the shop has never saved the Cart Editor. */

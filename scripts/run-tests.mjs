@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const suites = process.argv.slice(2);
-const wanted = suites.length ? suites : ['packs', 'combo-weight', 'combo-ai', 'analytics', 'fbt-offer', 'pairing', 'ai-handoff', 'cart-drawer'];
+const wanted = suites.length ? suites : ['plans', 'packs', 'combo-weight', 'combo-ai', 'analytics', 'fbt-offer', 'pairing', 'ai-handoff', 'cart-drawer'];
 const files = [];
 for (const suite of wanted) {
   const dir = path.join('tests', suite);

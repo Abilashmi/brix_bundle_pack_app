@@ -1088,7 +1088,7 @@ export default function TemplateManager() {
         open={upgradeModalOpen}
         onClose={() => setUpgradeModalOpen(false)}
         title="Upgrade to build more combos"
-        primaryAction={{ content: 'View plans', onAction: () => navigate('/app/subscribe?highlight=build_a_combo') }}
+        primaryAction={{ content: 'View plans', onAction: () => navigate('/app/subscribe?feature=product_bundles') }}
         secondaryActions={[{ content: 'Cancel', onAction: () => setUpgradeModalOpen(false) }]}
       >
         <Modal.Section>

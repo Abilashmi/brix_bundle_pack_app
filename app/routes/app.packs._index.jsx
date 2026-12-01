@@ -9,7 +9,8 @@ import { PACK_DESIGNS, packTypeOf, summarizeTiers } from '../utils/packs.shared.
 import { formatMoney } from '../utils/currency.shared';
 
 export async function loader({ request }) {
-  const { admin, shop, planState, currency } = await packsRouteContext(request);
+  const { locked, admin, shop, planState, currency } = await packsRouteContext(request);
+  if (locked) return { locked: true };
   try {
     const stored = await listPacks(shop);
     const packs = await hydratePacks(admin, stored, currency);

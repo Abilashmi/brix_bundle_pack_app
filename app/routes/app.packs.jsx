@@ -1,18 +1,25 @@
-import { Outlet, isRouteErrorResponse, useRouteError, useNavigate } from 'react-router';
+import { Outlet, isRouteErrorResponse, useRouteError, useNavigate, useLoaderData } from 'react-router';
 import { boundary } from '@shopify/shopify-app-react-router/server';
 import { Page, Card, BlockStack, Text, Button, Banner } from '@shopify/polaris';
 import { authenticate } from '../shopify.server';
+import { lockedModuleState } from '../services/plan-permissions.server';
+import LockedModule from '../components/plan/LockedModule';
 
 // Layout route for /app/packs/*. It renders <Outlet /> so the nested routes
 // (app.packs._index = list, app.packs.new = builder, app.packs.$id = detail)
 // actually mount — a flat-route parent WITHOUT an Outlet swallows its children
 // and only ever shows itself. Mirrors app.bundles.jsx.
+// Product Packs are in Lite and Starter: on Free the upgrade screen shows
+// instead of the editor (the nested loaders return { locked: true } too, so
+// no Pack data is loaded).
 export const loader = async ({ request }) => {
-  await authenticate.admin(request);
-  return {};
+  const { admin, session } = await authenticate.admin(request);
+  return (await lockedModuleState(session.shop, 'product_packs', admin)) || { locked: false };
 };
 
 export default function AppPacksLayout() {
+  const { locked } = useLoaderData();
+  if (locked) return <LockedModule title="Packs" featureKey="product_packs" />;
   return <Outlet />;
 }
 

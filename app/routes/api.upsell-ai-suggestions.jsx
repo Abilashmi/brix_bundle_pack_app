@@ -1,5 +1,6 @@
 import { authenticate } from '../shopify.server';
-import { getShopPlan } from '../services/plan-permissions.server';
+import { getShopPlan, planUpgradeResponse } from '../services/plan-permissions.server';
+import { hasFeatureAccess } from '../config/plans';
 import { generateAiUpsellRules } from '../services/cart-config-writes.server';
 
 // Backs the Cart Drawer's Upsell Products > AI Recommendations > Regenerate
@@ -30,7 +31,9 @@ export async function action({ request }) {
   }
 
   const countPerProduct = Math.min(Math.max(parseInt(body.count, 10) || 3, 1), 5);
-  const planKey = await getShopPlan(shop);
+  const planKey = await getShopPlan(shop, admin);
+  // AI-created upsell offers are BRIX AI (Starter). Manual upsells stay on every plan.
+  if (!hasFeatureAccess(planKey, 'brix_ai')) return planUpgradeResponse('brix_ai', planKey);
 
   try {
     const result = await generateAiUpsellRules(admin, shop, planKey, countPerProduct);

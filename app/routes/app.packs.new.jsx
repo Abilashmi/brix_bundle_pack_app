@@ -6,7 +6,8 @@ import PackBuilder from '../components/packs/PackBuilder';
 // the shared prelude; there is no draft-by-id loading here (edit lives at
 // /app/packs/:id/edit), so refreshing this page is always safe.
 export async function loader({ request }) {
-  const { shop, planState, currency } = await packsRouteContext(request);
+  const { locked, shop, planState, currency } = await packsRouteContext(request);
+  if (locked) return { locked: true };
   return { shop, planState, currency };
 }
 

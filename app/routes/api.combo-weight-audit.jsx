@@ -1,4 +1,5 @@
 import { authenticate } from '../shopify.server';
+import { denyUnlessFeature } from '../services/plan-permissions.server';
 import { resolveCollectionIds } from '../services/combo-weight-shopify.server';
 import { comboCollectionHandles, normalizeWeightPricing, toGrams } from '../utils/combo-weight.shared.js';
 
@@ -37,7 +38,9 @@ function collectMissing(product, out, seen) {
 }
 
 export async function action({ request }) {
-  const { admin } = await authenticate.admin(request);
+  const { admin, session } = await authenticate.admin(request);
+  const denied = await denyUnlessFeature(session.shop, 'product_bundles', { admin });
+  if (denied) return denied;
   let body;
   try { body = await request.json(); } catch { body = {}; }
   const config = body?.config && typeof body.config === 'object' ? body.config : {};

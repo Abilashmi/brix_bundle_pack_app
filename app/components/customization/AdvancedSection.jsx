@@ -3,6 +3,8 @@ import { FormLayout, Checkbox, Select, Text, TextField } from '@shopify/polaris'
 import { SectionCard } from './SectionCard';
 import { OfferSection } from './OfferSection';
 import { isWeightCombo, usesQuickShop } from '../../utils/combo-weight.shared.js';
+import { usePlan } from '../PlanContext';
+import { LockPill } from '../plan/PlanGate';
 
 function AdvancedSectionComponent({
   config,
@@ -16,6 +18,8 @@ function AdvancedSectionComponent({
   savedWeightHash,
 }) {
   const isWeight = isWeightCombo(config);
+  const { hasFeatureAccess, requireFeature } = usePlan();
+  const aiAllowed = hasFeatureAccess('brix_ai');
   // Quick Shop has its own Top progress / Bottom bar (Style tab) and no AI row.
   const isQuickShop = usesQuickShop(config.layout); // Quick Shop or the Weight Box (same design)
 
@@ -75,13 +79,20 @@ function AdvancedSectionComponent({
 
       {!isQuickShop && <SectionCard title="AI Settings" expanded={expandedSections?.aiSettings} onToggle={() => toggleSection?.('aiSettings')}>
         <FormLayout>
+          {!aiAllowed && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Text as="span" variant="bodySm" tone="subdued">AI suggestions are part of BRIX AI.</Text>
+              <LockPill featureKey="brix_ai" />
+            </div>
+          )}
           <Checkbox
             label="Enable AI Suggestions for Customers"
-            checked={!!config.ai_mode}
-            onChange={(v) => updateConfig('ai_mode', v)}
+            checked={!!config.ai_mode && aiAllowed}
+            // BRIX AI (Starter): turning it on elsewhere opens the upgrade modal.
+            onChange={(v) => { if (v && !requireFeature('brix_ai')) return; updateConfig('ai_mode', v); }}
             helpText="As shoppers pick items, the live combo page shows a row of other products from this combo that AI picked as the best matches for their choices. Try it here by adding products in the preview; the live page uses it after you save."
           />
-          {config.ai_mode && (
+          {config.ai_mode && aiAllowed && (
             <TextField
               label="Suggestions heading"
               value={config.ai_suggestions_title ?? ''}

@@ -123,10 +123,22 @@ test('AI mode uses the AI rules', async () => {
   assert.equal(db.condition[0].offer.value, 10);
 });
 
-test('Free plan: every plan has FBT, so the offer goes live there too', async () => {
-  db.plan = 'free';
+test('Free and Lite: no FBT on the plan, so the Function gives no offer (a downgrade clears it)', async () => {
+  for (const plan of ['free', 'lite']) {
+    db.plan = plan;
+    const admin = fakeAdmin({ discount: 'ACTIVE' });
+    const r = await syncFbtOfferDiscount(admin, `shop-f-${plan}.myshopify.com`);
+    assert.equal(r.verified, false, plan);
+    assert.equal(r.state, 'not_needed', plan);
+    assert.match(r.message, /once FBT is on your plan/, plan);
+    assert.deepEqual(JSON.parse(admin.log.metafield.value).sets, [], plan);
+  }
+});
+
+test('Starter: FBT on the plan, so the offer goes live', async () => {
+  db.plan = 'starter';
   const admin = fakeAdmin({ discount: 'ACTIVE' });
-  const r = await syncFbtOfferDiscount(admin, 'shop-f.myshopify.com');
+  const r = await syncFbtOfferDiscount(admin, 'shop-f-starter.myshopify.com');
   assert.equal(r.verified, true);
   assert.equal(r.state, 'active');
   assert.deepEqual(JSON.parse(admin.log.metafield.value).sets.map((s) => s.id), ['1']);

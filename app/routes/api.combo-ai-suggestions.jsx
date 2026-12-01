@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { authenticate } from '../shopify.server';
+import { getShopPlan, denyUnlessFeature } from '../services/plan-permissions.server';
+import { hasFeatureAccess } from '../config/plans';
 import { loadComboTemplateRow, loadComboPageDataForRow } from '../services/combo-page.server';
 import {
   collectComboProducts, comboAiCacheKey, getComboAiPairs, MAX_PRODUCTS_FOR_AI,
@@ -37,7 +39,9 @@ export async function loader({ request }) {
       return Response.json({ success: false, error: 'Template not found' }, { status: 404, headers: CORS_HEADERS });
     }
     const config = (() => { try { return JSON.parse(row.customization_data || '{}'); } catch { return {}; } })();
-    if (!config.ai_mode) {
+    // AI suggestions are BRIX AI (Starter), on a Product Bundles page: both needed.
+    const planKey = await getShopPlan(shop);
+    if (!config.ai_mode || !hasFeatureAccess(planKey, 'brix_ai') || !hasFeatureAccess(planKey, 'product_bundles')) {
       return Response.json({ success: true, data: { enabled: false, pairs: {} } }, { headers: CORS_HEADERS });
     }
 
@@ -71,7 +75,9 @@ export async function action({ request }) {
     return Response.json({ success: false, error: 'Method not allowed' }, { status: 405, headers: CORS_HEADERS });
   }
 
-  const { session } = await authenticate.admin(request);
+  const { session, admin } = await authenticate.admin(request);
+  const denied = await denyUnlessFeature(session.shop, 'brix_ai', { admin, headers: CORS_HEADERS });
+  if (denied) return denied;
   let body;
   try { body = await request.json(); } catch { body = null; }
   const text = (v) => String(v ?? '').slice(0, 120);

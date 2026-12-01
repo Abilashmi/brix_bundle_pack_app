@@ -7,7 +7,10 @@ import { loadModuleSales } from '../services/module-sales.server';
 import { getEmbedStatus } from '../services/theme-embed.server';
 import { COMBO_EMBED_HANDLE, comboEmbedEditorUrl } from '../config/theme-extension';
 import { PLANS } from '../config/plans';
+import { getMerchantPlan } from '../services/plan-permissions.server';
+import { getCreditStatus } from '../services/ai-credits.server';
 import { usePlan } from '../components/PlanContext';
+import { LockPill } from '../components/plan/PlanGate';
 import { useCurrency } from '../components/CurrencyContext';
 import { KpiCard, SERIES, formatInt } from '../components/insights/InsightsKit';
 
@@ -44,8 +47,63 @@ export const loader = async ({ request }) => {
     safe(getEmbedStatus(shop, session.accessToken, 'blocks/fbt/'), UNCHECKED, 'fbt embed'),
     safe(getEmbedStatus(shop, session.accessToken, 'blocks/cart_drawer/'), UNCHECKED, 'cart drawer embed'),
   ]);
-  return { shop, bundle, packs, fbt, cart, sales, comboEmbed, packsEmbed, fbtEmbed, cartEmbed, editorUrl: comboEmbedEditorUrl(shop) };
+  // The plan card's details (the plan itself comes from the /app layout, which confirms it with Shopify).
+  const [merchant, credits] = await Promise.all([
+    safe(getMerchantPlan(shop), null, 'plan'),
+    safe(getCreditStatus(shop), null, 'ai credits'),
+  ]);
+  const planInfo = merchant ? {
+    planKey: merchant.planKey, legacyPlanLabel: merchant.legacyPlanLabel, interval: merchant.interval,
+    trialEndsOn: merchant.trialEndsOn, currentPeriodEnd: merchant.currentPeriodEnd,
+  } : null;
+  return { shop, bundle, packs, fbt, cart, sales, comboEmbed, packsEmbed, fbtEmbed, cartEmbed, editorUrl: comboEmbedEditorUrl(shop), planInfo, credits };
 };
+
+// Dates arrive as ISO strings, MySQL DATETIME ('YYYY-MM-DD HH:MM:SS', UTC) or DATE ('YYYY-MM-DD').
+function formatDate(value) {
+  if (!value) return null;
+  const text = String(value);
+  const iso = text.includes('T') ? text : /^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T00:00:00Z` : `${text.replace(' ', 'T')}Z`;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? null : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+// Current plan, status, billing, renewal and AI credits; changes happen on Shopify's plan page.
+function PlanCard({ plan, planInfo, credits, onUpgrade, onPlans }) {
+  const label = PLANS[plan]?.label || 'Free';
+  const info = planInfo && planInfo.planKey === plan ? planInfo : null;
+  const trialEnds = info?.trialEndsOn && new Date(`${String(info.trialEndsOn).slice(0, 10)}T23:59:59Z`) > new Date() ? formatDate(info.trialEndsOn) : null;
+  const details = [];
+  if (plan !== 'free' && info) {
+    details.push(info.interval === 'annual' ? 'Billed yearly' : 'Billed monthly');
+    const renews = formatDate(info.currentPeriodEnd);
+    if (renews && !trialEnds) details.push(`Renews ${renews}`);
+  }
+  if (credits?.entitled) details.push(`${credits.remaining} of ${credits.allocated} AI credits left${credits.resetsAt ? ` · refresh ${formatDate(credits.resetsAt)}` : ''}`);
+  details.push('Unlimited orders');
+  const pitch = plan === 'free'
+    ? 'Unlock Product Packs and Product Bundles with Lite ($9/month), or everything with Starter ($29/month).'
+    : plan === 'lite' ? 'Add Frequently Bought Together, BRIX AI and 30 AI credits with Starter ($29/month).' : null;
+
+  return (
+    <Card>
+      <InlineStack align="space-between" blockAlign="center" gap="300">
+        <BlockStack gap="100">
+          <InlineStack gap="200" blockAlign="center">
+            <Text as="h2" variant="headingMd">{info?.legacyPlanLabel ? `${info.legacyPlanLabel} plan` : `${label} plan`}</Text>
+            {plan === 'free' ? <Badge>Free forever</Badge> : trialEnds ? <Badge tone="info">{`Trial until ${trialEnds}`}</Badge> : <Badge tone="success">Active</Badge>}
+          </InlineStack>
+          <Text as="p" tone="subdued">{details.join(' · ')}</Text>
+          {pitch && <Text as="p" tone="subdued">{pitch}</Text>}
+        </BlockStack>
+        <InlineStack gap="200">
+          {pitch && <Button variant="primary" onClick={onUpgrade}>Upgrade</Button>}
+          <Button onClick={onPlans}>{plan === 'free' ? 'See plans' : 'Change plan'}</Button>
+        </InlineStack>
+      </InlineStack>
+    </Card>
+  );
+}
 
 // One line of the setup checklist: done, needs action, or unknown (we could not check).
 function Step({ done, unknown, title, detail, action }) {
@@ -89,12 +147,17 @@ function RecentList({ title, items, empty, onOpen }) {
 }
 
 export default function Home() {
-  const { shop, bundle, packs, fbt, cart, sales, comboEmbed, packsEmbed, fbtEmbed, cartEmbed, editorUrl } = useLoaderData();
+  const { shop, bundle, packs, fbt, cart, sales, comboEmbed, packsEmbed, fbtEmbed, cartEmbed, editorUrl, planInfo, credits } = useLoaderData();
   const navigate = useNavigate();
-  const { plan } = usePlan();
+  const { plan, hasFeatureAccess, openUpgrade } = usePlan();
   const { formatMoney } = useCurrency();
   const money = (v) => formatMoney(Number(v) || 0);
   const dash = (ok, fn) => (ok ? fn() : '—');
+  // Every module stays visible; a locked one opens the upgrade modal instead of its editor.
+  const bundlesOn = hasFeatureAccess('product_bundles');
+  const packsOn = hasFeatureAccess('product_packs');
+  const fbtOn = hasFeatureAccess('frequently_bought_together');
+  const go = (feature, path) => () => (hasFeatureAccess(feature) ? navigate(path) : openUpgrade(feature));
 
   const comboDone = comboEmbed.checked && comboEmbed.enabled;
   const packsEmbedDone = packsEmbed.checked && packsEmbed.enabled;
@@ -109,7 +172,9 @@ export default function Home() {
   const freeGiftsDone = hasFreeGifts && cart.freeGifts.state === 'active';
   const cartSectionsOn = CART_SECTIONS.filter(([key]) => cart.sections[key]);
   // The cart drawer is optional: its embed counts once the merchant has saved the Cart Editor.
-  const allDone = comboDone && packsEmbedDone && fbtEmbedDone && (noPacks || discountDone) && (!fbtOfferOn || fbtOfferDone)
+  // Modules the plan doesn't include have nothing to set up.
+  const allDone = (!bundlesOn || comboDone) && (!packsOn || (packsEmbedDone && (noPacks || discountDone)))
+    && (!fbtOn || (fbtEmbedDone && (!fbtOfferOn || fbtOfferDone)))
     && (!cart.configured || cartEmbedDone) && (!hasFreeGifts || freeGiftsDone);
 
   return (
@@ -125,6 +190,14 @@ export default function Home() {
           </Banner>
         )}
 
+        <PlanCard
+          plan={plan}
+          planInfo={planInfo}
+          credits={credits}
+          onUpgrade={() => openUpgrade(plan === 'free' ? 'product_packs' : 'frequently_bought_together')}
+          onPlans={() => navigate('/app/subscribe')}
+        />
+
         <InlineGrid columns={{ xs: 1, sm: 2, lg: 3 }} gap="300">
           <KpiCard accent={SERIES.combo} label={`Combo orders · ${DAYS} days`} value={dash(sales.ok, () => formatInt(sales.combo.orders))} hint="Paid orders from combos" />
           <KpiCard accent={SERIES.packs} label={`Pack orders · ${DAYS} days`} value={dash(sales.ok, () => formatInt(sales.packs.orders))} hint={sales.ok ? `${formatInt(sales.packs.units)} units sold` : undefined} />
@@ -139,7 +212,8 @@ export default function Home() {
             <BlockStack gap="400">
               <InlineStack align="space-between" blockAlign="center">
                 <Text as="h2" variant="headingMd">Build a Combo</Text>
-                {bundle.templates.total === 0 ? <Badge>No combos yet</Badge> : <Badge tone={bundle.templates.active ? 'success' : undefined}>{`${bundle.templates.active} active`}</Badge>}
+                {!bundlesOn ? <LockPill featureKey="product_bundles" />
+                  : bundle.templates.total === 0 ? <Badge>No combos yet</Badge> : <Badge tone={bundle.templates.active ? 'success' : undefined}>{`${bundle.templates.active} active`}</Badge>}
               </InlineStack>
               <Text as="p" tone="subdued">Let shoppers build their own box or combo, with tiered discounts, on a page of your store.</Text>
               <InlineGrid columns={2} gap="300">
@@ -153,10 +227,12 @@ export default function Home() {
                 title="Recently edited"
                 items={bundle.recent.map((t) => ({ id: t.id, label: t.name, badge: <Badge tone={t.active ? 'success' : undefined}>{t.active ? 'Active' : 'Off'}</Badge> }))}
                 empty="Create your first combo to see it here."
-                onOpen={(item) => navigate(`/app/bundles/customize?templateId=${item.id}`)}
+                onOpen={(item) => go('product_bundles', `/app/bundles/customize?templateId=${item.id}`)()}
               />
               <InlineStack gap="200">
-                <Button variant="primary" onClick={() => navigate('/app/bundles')}>{bundle.templates.total ? 'Manage combos' : 'Create a combo'}</Button>
+                {bundlesOn
+                  ? <Button variant="primary" onClick={() => navigate('/app/bundles')}>{bundle.templates.total ? 'Manage combos' : 'Create a combo'}</Button>
+                  : <Button variant="primary" onClick={() => openUpgrade('product_bundles')}>Unlock Product Bundles</Button>}
                 <Button onClick={() => navigate('/app/analytics')}>Analytics</Button>
               </InlineStack>
             </BlockStack>
@@ -166,7 +242,8 @@ export default function Home() {
             <BlockStack gap="400">
               <InlineStack align="space-between" blockAlign="center">
                 <Text as="h2" variant="headingMd">Packs</Text>
-                {noPacks ? <Badge>No Packs yet</Badge> : <Badge tone={packs.packs.active ? 'success' : undefined}>{`${packs.packs.active} active`}</Badge>}
+                {!packsOn ? <LockPill featureKey="product_packs" />
+                  : noPacks ? <Badge>No Packs yet</Badge> : <Badge tone={packs.packs.active ? 'success' : undefined}>{`${packs.packs.active} active`}</Badge>}
               </InlineStack>
               <Text as="p" tone="subdued">Quantity offers on your product pages: buy more, save more, with the discount applied at checkout.</Text>
               <InlineGrid columns={2} gap="300">
@@ -180,11 +257,15 @@ export default function Home() {
                 title="Recently edited"
                 items={packs.recent.map((p) => ({ id: p.id, label: p.title, badge: <Badge tone={p.status === 'active' ? 'success' : undefined}>{p.status === 'active' ? 'Active' : p.status}</Badge> }))}
                 empty="Create your first Pack to see it here."
-                onOpen={(item) => navigate(`/app/packs/${item.id}/edit`)}
+                onOpen={(item) => go('product_packs', `/app/packs/${item.id}/edit`)()}
               />
               <InlineStack gap="200">
-                <Button variant="primary" onClick={() => navigate(noPacks ? '/app/packs/new' : '/app/packs')}>{noPacks ? 'Create a Pack' : 'Manage Packs'}</Button>
-                {!noPacks && <Button onClick={() => navigate('/app/packs/new')}>New Pack</Button>}
+                {packsOn ? (
+                  <>
+                    <Button variant="primary" onClick={() => navigate(noPacks ? '/app/packs/new' : '/app/packs')}>{noPacks ? 'Create a Pack' : 'Manage Packs'}</Button>
+                    {!noPacks && <Button onClick={() => navigate('/app/packs/new')}>New Pack</Button>}
+                  </>
+                ) : <Button variant="primary" onClick={() => openUpgrade('product_packs')}>Unlock Product Packs</Button>}
               </InlineStack>
             </BlockStack>
           </Card>
@@ -192,7 +273,8 @@ export default function Home() {
             <BlockStack gap="400">
               <InlineStack align="space-between" blockAlign="center">
                 <Text as="h2" variant="headingMd">Frequently Bought Together</Text>
-                {!fbt.configured ? <Badge>Not set up</Badge> : <Badge tone={fbt.enabled ? 'success' : undefined}>{fbt.enabled ? 'On' : 'Off'}</Badge>}
+                {!fbtOn ? <LockPill featureKey="frequently_bought_together" />
+                  : !fbt.configured ? <Badge>Not set up</Badge> : <Badge tone={fbt.enabled ? 'success' : undefined}>{fbt.enabled ? 'On' : 'Off'}</Badge>}
               </InlineStack>
               <Text as="p" tone="subdued">Recommend products that go together on your product pages, with an optional bundle discount at checkout.</Text>
               <InlineGrid columns={2} gap="300">
@@ -206,10 +288,12 @@ export default function Home() {
                 title="Rules"
                 items={fbt.recent.map((r) => ({ id: r.id, label: r.name, badge: <Badge>{r.source === 'ai' ? 'AI' : 'Manual'}</Badge> }))}
                 empty="Add a rule so shoppers see what goes with a product."
-                onOpen={() => navigate('/app/fbt')}
+                onOpen={go('frequently_bought_together', '/app/fbt')}
               />
               <InlineStack gap="200">
-                <Button variant="primary" onClick={() => navigate('/app/fbt')}>{fbt.configured ? 'Manage FBT' : 'Set up FBT'}</Button>
+                {fbtOn
+                  ? <Button variant="primary" onClick={() => navigate('/app/fbt')}>{fbt.configured ? 'Manage FBT' : 'Set up FBT'}</Button>
+                  : <Button variant="primary" onClick={() => openUpgrade('frequently_bought_together')}>Unlock FBT</Button>}
               </InlineStack>
             </BlockStack>
           </Card>
@@ -248,49 +332,65 @@ export default function Home() {
               <Text as="h2" variant="headingMd">Store setup</Text>
               {allDone ? <Badge tone="success">All set</Badge> : null}
             </InlineStack>
-            <Step
-              done={comboDone}
-              unknown={!comboEmbed.checked}
-              title="BRIX Combo pages app embed"
-              detail="Shows your published combo pages on the storefront."
-              action={{ label: 'Open theme editor', url: editorUrl }}
-            />
-            <Divider />
-            <Step
-              done={packsEmbedDone}
-              unknown={!packsEmbed.checked}
-              title="BRIX Packs app embed"
-              detail="Shows Pack offers on product pages."
-              action={{ label: 'Open theme editor', url: editorUrl }}
-            />
-            <Divider />
-            <Step
-              done={fbtEmbedDone}
-              unknown={!fbtEmbed.checked}
-              title="BRIX FBT app embed"
-              detail="Shows the Frequently Bought Together widget on product pages."
-              action={{ label: 'Open theme editor', url: editorUrl }}
-            />
-            <Divider />
-            <Step
-              done={discountDone}
-              unknown={noPacks}
-              title="Packs checkout discount"
-              detail={noPacks ? 'Create a Pack first; the app then verifies its checkout discount.' : (discount ? discount.message || `Status: ${discount.state}` : 'Not verified yet. Open a Pack and save it to verify.')}
-              action={noPacks ? undefined : { label: 'Open Packs', onClick: () => navigate('/app/packs') }}
-            />
-            {fbtOfferOn && (
+            {bundlesOn && (
               <>
+                <Step
+                  done={comboDone}
+                  unknown={!comboEmbed.checked}
+                  title="BRIX Combo pages app embed"
+                  detail="Shows your published combo pages on the storefront."
+                  action={{ label: 'Open theme editor', url: editorUrl }}
+                />
                 <Divider />
+              </>
+            )}
+            {packsOn && (
+              <>
+                <Step
+                  done={packsEmbedDone}
+                  unknown={!packsEmbed.checked}
+                  title="BRIX Packs app embed"
+                  detail="Shows Pack offers on product pages."
+                  action={{ label: 'Open theme editor', url: editorUrl }}
+                />
+                <Divider />
+              </>
+            )}
+            {fbtOn && (
+              <>
+                <Step
+                  done={fbtEmbedDone}
+                  unknown={!fbtEmbed.checked}
+                  title="BRIX FBT app embed"
+                  detail="Shows the Frequently Bought Together widget on product pages."
+                  action={{ label: 'Open theme editor', url: editorUrl }}
+                />
+                <Divider />
+              </>
+            )}
+            {packsOn && (
+              <>
+                <Step
+                  done={discountDone}
+                  unknown={noPacks}
+                  title="Packs checkout discount"
+                  detail={noPacks ? 'Create a Pack first; the app then verifies its checkout discount.' : (discount ? discount.message || `Status: ${discount.state}` : 'Not verified yet. Open a Pack and save it to verify.')}
+                  action={noPacks ? undefined : { label: 'Open Packs', onClick: () => navigate('/app/packs') }}
+                />
+                <Divider />
+              </>
+            )}
+            {fbtOn && fbtOfferOn && (
+              <>
                 <Step
                   done={fbtOfferDone}
                   title="FBT bundle offer discount"
                   detail={fbt.offer.message || 'Not confirmed yet. Open FBT and save to sync the checkout discount.'}
                   action={{ label: 'Open FBT', onClick: () => navigate('/app/fbt') }}
                 />
+                <Divider />
               </>
             )}
-            <Divider />
             <Step
               done={cartEmbedDone}
               unknown={!cartEmbed.checked}

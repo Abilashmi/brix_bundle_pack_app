@@ -1,34 +1,36 @@
 import React from 'react';
-import { Card, BlockStack, Text, Badge, InlineStack, Icon } from '@shopify/polaris';
+import { Card, BlockStack, Text, InlineStack, Icon, Button } from '@shopify/polaris';
 import { CheckCircleIcon, XCircleIcon } from '@shopify/polaris-icons';
 import { useCartEditor } from '../../context/CartEditorContext';
-import { CustomizableLockedSection } from '../plan/PlanGate';
+import { CustomizableLockedSection, LockPill } from '../plan/PlanGate';
 import { usePlan } from '../PlanContext';
-import { PLANS } from '../../config/plans';
 
-// Fully automatic and plan-based — Free always shows the watermark, paid plans
-// never do (plans.js watermarkRemovable, applied by cart-drawer-storefront.server.js).
-// There's nothing for the merchant to toggle, so this is a status display, not a
-// control.
+// Fully automatic and plan-based — Free always shows the watermark, Lite and
+// Starter never do (the remove_watermark entitlement, applied on the server by
+// cart-drawer-storefront.server.js from the shop's verified plan). There's
+// nothing for the merchant to toggle, so this is a status display, not a control.
 function WatermarkToggle() {
-  const { plan } = usePlan();
-  const removable = PLANS[plan]?.watermarkRemovable;
+  const { hasFeatureAccess, openUpgrade } = usePlan();
+  const removable = hasFeatureAccess('remove_watermark');
 
   return (
     <Card>
       <BlockStack gap="300">
         <InlineStack align="space-between" blockAlign="center">
           <Text as="h3" variant="headingSm">Branding</Text>
-          {!removable && <Badge tone="info">Paid plans</Badge>}
+          {!removable && <LockPill featureKey="remove_watermark" />}
         </InlineStack>
-        <InlineStack gap="200" blockAlign="center">
+        <InlineStack gap="200" blockAlign="center" wrap={false}>
           <Icon source={removable ? CheckCircleIcon : XCircleIcon} tone={removable ? 'success' : 'subdued'} />
           <Text as="p" variant="bodyMd">
             {removable
               ? '"Powered by BRIX" watermark is automatically removed on your current plan.'
-              : 'The Free plan always displays the "Powered by BRIX" watermark on your storefront. Upgrade to any paid plan to remove it automatically.'}
+              : 'The Free plan always displays the "Powered by BRIX" watermark on your storefront. Lite and Starter remove it automatically.'}
           </Text>
         </InlineStack>
+        {!removable && (
+          <div><Button onClick={() => openUpgrade('remove_watermark')}>Remove the watermark</Button></div>
+        )}
       </BlockStack>
     </Card>
   );

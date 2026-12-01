@@ -8,6 +8,7 @@ import {
   WandIcon, CheckCircleIcon,
 } from '@shopify/polaris-icons';
 import { authenticate } from '../shopify.server';
+import { lockedModuleState, denyUnlessFeature } from '../services/plan-permissions.server';
 import { getDb } from '../services/db.server';
 import { BundleStackMock } from '../components/feature/BundleStackMock';
 import TemplateManager from '../components/bundles/TemplateManager';
@@ -21,6 +22,7 @@ import { COMBO_EMBED_HANDLE, comboEmbedEditorUrl } from '../config/theme-extensi
 export const loader = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
+  if (await lockedModuleState(shop, 'product_bundles', admin)) return { locked: true };
 
   let templateCount = 0;
   let publishedCount = 0;
@@ -141,6 +143,8 @@ export const loader = async ({ request }) => {
 export const action = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
+  const denied = await denyUnlessFeature(shop, 'product_bundles', { admin });
+  if (denied) return denied;
   const formData = await request.formData();
   const intent = formData.get('intent');
   const id = formData.get('id');

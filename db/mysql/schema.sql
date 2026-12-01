@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS shops (
   subscription_status       VARCHAR(50)  NULL,
   subscription_updated_at   DATETIME     NULL,
   trial_ends_on             DATE         NULL,
+  current_period_end        DATETIME     NULL,
+  credit_cycle_anchor       DATETIME     NULL,
   created_at                DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at                DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
@@ -301,6 +303,39 @@ CREATE TABLE IF NOT EXISTS ai_brix_credit_usage (
   updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uniq_shop_period (shop_domain, period_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- AI prompt-based update credits (Starter: 30 per 30-day cycle). Replaces
+-- ai_brix_credit_usage (kept for history). See app/services/ai-credits.server.js.
+CREATE TABLE IF NOT EXISTS ai_credit_cycles (
+  id                 BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  shop_domain        VARCHAR(255) NOT NULL,
+  cycle_start        DATETIME NOT NULL,
+  cycle_end          DATETIME NOT NULL,
+  plan_key           VARCHAR(20) NOT NULL,
+  credits_allocated  INT NOT NULL DEFAULT 0,
+  credits_used       INT NOT NULL DEFAULT 0,
+  created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uniq_shop_cycle (shop_domain, cycle_start)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS ai_credit_ledger (
+  id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  shop_domain   VARCHAR(255) NOT NULL,
+  request_key   VARCHAR(80) NOT NULL,
+  cycle_start   DATETIME NOT NULL,
+  feature       VARCHAR(40) NOT NULL,
+  credits       INT NOT NULL DEFAULT 1,
+  status        VARCHAR(12) NOT NULL DEFAULT 'reserved',
+  detail        VARCHAR(255) NULL,
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uniq_shop_request (shop_domain, request_key),
+  INDEX idx_shop_cycle (shop_domain, cycle_start),
+  INDEX idx_shop_status (shop_domain, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ====================================================================== FBT (Frequently Bought Together)

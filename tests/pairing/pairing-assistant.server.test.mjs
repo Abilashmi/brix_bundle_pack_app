@@ -37,6 +37,15 @@ globalThis.fetch = async (url, init) => {
 
 const { loadOrderPairs, suggestRulesFromPrompt, loadAllPairs, resolveFbtInstructions } = await import('../../app/services/pairing-assistant.server.js');
 
+// A request's AI credit (createAiCreditSession's shape): reserve before the
+// model, settle(true) keeps it, settle(false) gives it back.
+const creditSpy = () => {
+  const spy = { reserved: 0, charged: 0, released: 0 };
+  spy.reserve = async () => { spy.reserved++; return true; };
+  spy.settle = async (ok) => { if (ok) spy.charged++; else spy.released++; };
+  return spy;
+};
+
 const gid = (n) => `gid://shopify/Product/${n}`;
 const PRODUCTS = {
   1: { title: 'Boys Joggers', status: 'ACTIVE', productType: 'Bottoms' },
@@ -132,9 +141,9 @@ test('prompt → model plan → rules with only real products; one credit used',
   llmReply = '```json\n' + JSON.stringify({ rules: [
     { trigger: { products: ['joggers'] }, offer: { products: ['Ankle Socks', 'Snowboard'] } },
   ] }) + '\n```';
-  let credits = 0;
-  const r = await suggestRulesFromPrompt(fakeAdmin([]), 'p.myshopify.com', 'show socks with joggers', { consumeCredit: async () => { credits++; } });
-  assert.equal(credits, 1);
+  const credit = creditSpy();
+  const r = await suggestRulesFromPrompt(fakeAdmin([]), 'p.myshopify.com', 'show socks with joggers', { aiCredit: credit });
+  assert.deepEqual([credit.reserved, credit.charged, credit.released], [1, 1, 0], 'reserved, then kept: the AI made rules');
   assert.equal(llmCalls, 1);
   assert.equal(r.usedAi, true);
   assert.equal(r.rules.length, 1);
@@ -148,15 +157,17 @@ test('prompt → model plan → rules with only real products; one credit used',
 test('model down → plain-text parser still builds the rule', async () => {
   process.env.OPENAI_API_KEY = 'sk-test';
   llmReply = null;
-  const r = await suggestRulesFromPrompt(fakeAdmin([]), 'p.myshopify.com', 'Coffee Mug -> Coffee Beans', { consumeCredit: async () => {} });
+  const credit = creditSpy();
+  const r = await suggestRulesFromPrompt(fakeAdmin([]), 'p.myshopify.com', 'Coffee Mug -> Coffee Beans', { aiCredit: credit });
   assert.equal(r.usedAi, false);
+  assert.deepEqual([credit.reserved, credit.charged, credit.released], [1, 0, 1], 'the model failed: the credit is given back');
   assert.deepEqual(r.rules.map((x) => [x.triggerProducts[0].title, x.offerProducts[0].title]), [['Coffee Mug', 'Coffee Beans']]);
 });
 
 test('no AI key → no credit used, parser used', async () => {
-  let credits = 0;
-  const r = await suggestRulesFromPrompt(fakeAdmin([]), 'p.myshopify.com', 'Boys Joggers with Ankle Socks', { consumeCredit: async () => { credits++; } });
-  assert.equal(credits, 0);
+  const credit = creditSpy();
+  const r = await suggestRulesFromPrompt(fakeAdmin([]), 'p.myshopify.com', 'Boys Joggers with Ankle Socks', { aiCredit: credit });
+  assert.equal(credit.reserved, 0, 'no model, no credit reserved');
   assert.equal(llmCalls, 0);
   assert.equal(r.rules.length, 1);
 });
@@ -164,8 +175,10 @@ test('no AI key → no credit used, parser used', async () => {
 test('model asks a question when the prompt has no pairing', async () => {
   process.env.OPENAI_API_KEY = 'sk-test';
   llmReply = JSON.stringify({ rules: [], question: 'Which products should go together?' });
-  const r = await suggestRulesFromPrompt(fakeAdmin([]), 'p.myshopify.com', 'make my store better', { consumeCredit: async () => {} });
+  const credit = creditSpy();
+  const r = await suggestRulesFromPrompt(fakeAdmin([]), 'p.myshopify.com', 'make my store better', { aiCredit: credit });
   assert.equal(r.rules.length, 0);
+  assert.deepEqual([credit.charged, credit.released], [0, 1], 'no rules: nothing charged');
   assert.equal(r.question, 'Which products should go together?');
 });
 
@@ -173,7 +186,7 @@ test('"what customers buy with it" uses past orders for every product in the gro
   process.env.OPENAI_API_KEY = 'sk-test';
   llmReply = JSON.stringify({ rules: [{ trigger: { collections: ['Kitchen'] }, offer: { fromOrderHistory: true } }] });
   const admin = fakeAdmin([shopOrder(1, [4, 5]), shopOrder(2, [4, 5])]);
-  const r = await suggestRulesFromPrompt(admin, 'hist.myshopify.com', 'kitchen: what customers usually buy with each', { consumeCredit: async () => {} });
+  const r = await suggestRulesFromPrompt(admin, 'hist.myshopify.com', 'kitchen: what customers usually buy with each', { aiCredit: creditSpy() });
   const map = Object.fromEntries(r.rules.map((x) => [x.triggerProducts[0].title, x.offerProducts.map((p) => p.title)]));
   assert.deepEqual(map, { 'Coffee Mug': ['Coffee Beans'], 'Coffee Beans': ['Coffee Mug'] });
   assert.equal((await loadAllPairs(admin, 'hist.myshopify.com')).length, 1);
@@ -182,29 +195,30 @@ test('"what customers buy with it" uses past orders for every product in the gro
 test('FBT instructions: resolved once, then reused from the saved result while the text is unchanged', async () => {
   process.env.OPENAI_API_KEY = 'sk-test';
   llmReply = JSON.stringify({ rules: [{ trigger: { products: ['Boys Joggers'] }, offer: { products: ['Ankle Socks'] } }] });
-  let credits = 0;
-  const consumeCredit = async () => { credits++; };
-  const first = await resolveFbtInstructions(fakeAdmin([]), 'i.myshopify.com', 'socks with joggers', { maxOffers: 3, consumeCredit });
+  const credit = creditSpy();
+  const first = await resolveFbtInstructions(fakeAdmin([]), 'i.myshopify.com', 'socks with joggers', { maxOffers: 3, aiCredit: credit });
   assert.equal(first.fromCache, false);
   assert.equal(first.cacheable, true);
   assert.equal(first.rules.length, 1);
   const saved = { hash: first.hash, rules: first.rules, warnings: first.warnings };
-  const again = await resolveFbtInstructions(fakeAdmin([]), 'i.myshopify.com', ' socks  with joggers ', { maxOffers: 3, cached: saved, consumeCredit });
+  const again = await resolveFbtInstructions(fakeAdmin([]), 'i.myshopify.com', ' socks  with joggers ', { maxOffers: 3, cached: saved, aiCredit: credit });
   assert.equal(again.fromCache, true);
-  assert.equal(credits, 1, 'unchanged instructions use no second credit');
+  assert.equal(credit.charged, 1, 'unchanged instructions use no second credit');
   assert.equal(llmCalls, 1);
-  const changed = await resolveFbtInstructions(fakeAdmin([]), 'i.myshopify.com', 'socks with joggers', { maxOffers: 4, cached: saved, consumeCredit });
+  const changed = await resolveFbtInstructions(fakeAdmin([]), 'i.myshopify.com', 'socks with joggers', { maxOffers: 4, cached: saved, aiCredit: credit });
   assert.equal(changed.fromCache, false);
-  assert.equal(credits, 2);
+  assert.equal(credit.charged, 2);
 });
 
 test('FBT instructions: nothing understood → warning, not cached; empty text → nothing at all', async () => {
   process.env.OPENAI_API_KEY = 'sk-test';
   llmReply = JSON.stringify({ rules: [], question: 'Which products go together?' });
-  const r = await resolveFbtInstructions(fakeAdmin([]), 'i.myshopify.com', 'be nice', { consumeCredit: async () => {} });
+  const credit = creditSpy();
+  const r = await resolveFbtInstructions(fakeAdmin([]), 'i.myshopify.com', 'be nice', { aiCredit: credit });
+  assert.deepEqual([credit.charged, credit.released], [0, 1], 'nothing understood: the credit is given back');
   assert.equal(r.rules.length, 0);
   assert.equal(r.cacheable, false);
   assert.ok(r.warnings.includes('Which products go together?'));
-  const empty = await resolveFbtInstructions(fakeAdmin([]), 'i.myshopify.com', '   ', { consumeCredit: async () => { throw new Error('no credit for empty'); } });
+  const empty = await resolveFbtInstructions(fakeAdmin([]), 'i.myshopify.com', '   ', { aiCredit: { reserve: async () => { throw new Error('no credit for empty'); }, settle: async () => {} } });
   assert.deepEqual(empty.rules, []);
 });

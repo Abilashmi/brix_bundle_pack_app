@@ -34,6 +34,7 @@ import {
 } from '@shopify/polaris-icons';
 import { useAppBridge } from '@shopify/app-bridge-react';
 import { authenticate } from '../shopify.server';
+import { lockedModuleState, denyUnlessFeature } from '../services/plan-permissions.server';
 import { CdoPreviewBar } from '../components/CdoPreviewBar';
 import { HEX_ERROR, normalizeHex } from '../utils/color.shared.js';
 import { BuilderSidebar } from '../components/customization/BuilderSidebar';
@@ -95,6 +96,8 @@ export const action = async ({ request }) => {
   try {
     const { admin, session } = await authenticate.admin(request);
     const shop = session.shop;
+    const denied = await denyUnlessFeature(shop, 'product_bundles', { admin });
+    if (denied) return denied;
     const formData = await request.formData();
     const discountData = Object.fromEntries(formData);
 
@@ -515,6 +518,7 @@ export const action = async ({ request }) => {
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const shop = session.shop;
+  if (await lockedModuleState(shop, 'product_bundles', admin)) return { locked: true };
   const url = new URL(request.url);
   const templateId = url.searchParams.get('templateId');
   const mode = url.searchParams.get('mode'); // 'resources' or 'full'
@@ -4535,6 +4539,7 @@ function ComboPreview({
   onRequestSection = () => { },
 }) {
   const { symbol: currencySymbol } = useCurrency();
+  const previewAiAllowed = usePlan().hasFeatureAccess('brix_ai');
   // Weight-priced combo: no item-count limit, count progress bar or coupon in
   // the preview; the box is priced by the shared core and shown with the
   // weight meter above the preview bar (see weightPreview below).
@@ -5026,12 +5031,15 @@ function ComboPreview({
   };
 
   // --- AI Suggestions (config.ai_mode) ---
+  // On only while the plan includes BRIX AI (the server refuses the preview
+  // call and the live page shows no row otherwise).
+  const aiModeOn = Boolean(config.ai_mode) && previewAiAllowed;
   // Mirrors the live page's "Pairs well with your picks" row
   // (combo-page[.]js.jsx renderAiSuggestions) for the unsaved setup: the
   // products this preview shows, each with the `source` its card uses, so
   // adding one from the row counts toward the same step/tab.
   const aiCandidates = useMemo(() => {
-    if (!config.ai_mode) return [];
+    if (!aiModeOn) return [];
     const out = [];
     const seen = new Set();
     const push = (p, source, handle) => {
@@ -5066,8 +5074,8 @@ function ComboPreview({
   const aiCandidatesKey = aiCandidates.map((c) => c.product.id).join('|');
   useEffect(() => {
     // TEMP DEBUG [BRIX COMBO AI] — remove after diagnosis
-    console.log('[BRIX COMBO AI] effect run', { enabled: !!config.ai_mode, layout: config.layout, candidates: aiCandidates.length, candidateTitles: aiCandidates.map((c) => c.product.title) });
-    if (!config.ai_mode || aiCandidates.length < 2) { console.log('[BRIX COMBO AI] early return: no request', { enabled: !!config.ai_mode, candidates: aiCandidates.length }); setAiPairs(null); return undefined; }
+    console.log('[BRIX COMBO AI] effect run', { enabled: !!aiModeOn, layout: config.layout, candidates: aiCandidates.length, candidateTitles: aiCandidates.map((c) => c.product.title) });
+    if (!aiModeOn || aiCandidates.length < 2) { console.log('[BRIX COMBO AI] early return: no request', { enabled: !!aiModeOn, candidates: aiCandidates.length }); setAiPairs(null); return undefined; }
     let cancelled = false;
     setAiStatus({ state: 'loading', error: '' });
     const timer = setTimeout(() => {
@@ -5107,14 +5115,14 @@ function ComboPreview({
     }, 600);
     return () => { console.log('[BRIX COMBO AI] effect cleanup (timer cancelled if it had not fired)'); cancelled = true; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.ai_mode, aiCandidatesKey]);
+  }, [aiModeOn, aiCandidatesKey]);
 
   // Same order as the live page: newest pick first, round-robin, never a
   // product already picked, hidden once the combo is full.
   const aiSuggestions = useMemo(() => {
     const picked = selectedProducts.reduce((sum, p) => sum + (Number(p.quantity) || 0), 0);
-    if (config.ai_mode && picked > 0) console.log('[BRIX COMBO AI] selection', { picked, selectedIds: selectedProducts.map((p) => String(p.id)), pairsLoaded: !!aiPairs, pairsForSelected: selectedProducts.map((p) => aiPairs?.[String(p.id)] || null), candidateIds: aiCandidates.length, max: parseInt(config.max_products) || 5 });
-    if (!config.ai_mode || !aiPairs || picked === 0 || picked >= (parseInt(config.max_products) || 5)) return [];
+    if (aiModeOn && picked > 0) console.log('[BRIX COMBO AI] selection', { picked, selectedIds: selectedProducts.map((p) => String(p.id)), pairsLoaded: !!aiPairs, pairsForSelected: selectedProducts.map((p) => aiPairs?.[String(p.id)] || null), candidateIds: aiCandidates.length, max: parseInt(config.max_products) || 5 });
+    if (!aiModeOn || !aiPairs || picked === 0 || picked >= (parseInt(config.max_products) || 5)) return [];
     const byId = new Map(aiCandidates.map((c) => [String(c.product.id), c]));
     const order = [...new Set(selectedProducts.map((p) => String(p.id)))];
     const selected = new Set(order);
@@ -5129,7 +5137,7 @@ function ComboPreview({
       }
     }
     return out;
-  }, [config.ai_mode, config.max_products, aiPairs, aiCandidates, selectedProducts]);
+  }, [aiModeOn, config.max_products, aiPairs, aiCandidates, selectedProducts]);
 
   // --- Banner Slider Logic ---
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -5842,7 +5850,7 @@ function ComboPreview({
   // show, say why in its place, so the merchant knows where it appears and
   // what it is waiting for.
   const getAiSuggestionsNotice = () => {
-    if (!config.ai_mode) return null;
+    if (!aiModeOn) return null;
     if (aiCandidates.length < 2) return 'AI suggestions need at least 2 products in this combo.';
     if (aiStatus.state === 'error') return `AI suggestions couldn't load: ${aiStatus.error}`;
     if (aiStatus.state === 'loading' || !aiPairs) return 'AI is finding products that pair well…';

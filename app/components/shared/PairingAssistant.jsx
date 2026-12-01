@@ -3,6 +3,9 @@ import { useFetcher } from 'react-router';
 import { BlockStack, InlineStack, Text, TextField, Button, ButtonGroup, Banner, Badge, Checkbox, Select, Spinner, Thumbnail } from '@shopify/polaris';
 import { ImageIcon } from '@shopify/polaris-icons';
 import { ruleKey, partnersOf, numericId } from '../../utils/pairing.shared';
+import { usePlan } from '../PlanContext';
+import { LockPill } from '../plan/PlanGate';
+import AiCreditsMeter, { newAiRequestId } from '../plan/AiCreditsMeter';
 
 // "Describe in words" + "From past orders" — shared by the FBT page's rule
 // builder and the Cart Editor's Upsell rules. Only suggests: the chosen rules
@@ -40,16 +43,45 @@ function plural(n, word) {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-function DescribeTab({ existingKeys, onAddRules, maxOffers }) {
+// "Describe in words" is an AI prompt-based update (Starter, 1 AI credit).
+function DescribeTab(props) {
+  const { hasFeatureAccess, openUpgrade } = usePlan();
+  if (!hasFeatureAccess('ai_update_credits')) {
+    return (
+      <BlockStack gap="200">
+        <InlineStack gap="200" blockAlign="center">
+          <Text as="p" variant="bodyMd" fontWeight="semibold">Describe your pairings in plain words</Text>
+          <LockPill featureKey="ai_update_credits" />
+        </InlineStack>
+        <Text as="p" variant="bodySm" tone="subdued">
+          BRIX AI turns a sentence like &ldquo;Show socks with every jogger&rdquo; into rules for you. It&apos;s part of the Starter plan, with 30 AI credits every billing cycle. &ldquo;From past orders&rdquo; works on every plan.
+        </Text>
+        <div><Button onClick={() => openUpgrade('ai_update_credits')}>Unlock BRIX AI</Button></div>
+      </BlockStack>
+    );
+  }
+  return <DescribeTabEditor {...props} />;
+}
+
+function DescribeTabEditor({ existingKeys, onAddRules, maxOffers }) {
   const fetcher = useFetcher();
+  const creditsFetcher = useFetcher();
+  const { handleUpgradeRequired } = usePlan();
   const [prompt, setPrompt] = useState('');
   const [picked, setPicked] = useState({});
   const [addedMsg, setAddedMsg] = useState('');
   const loading = fetcher.state !== 'idle';
   const data = fetcher.data?.intent === 'prompt' || fetcher.data?.success === false ? fetcher.data : null;
   const rules = data?.rules || [];
+  const credits = data?.aiCredits || creditsFetcher.data?.credits || null;
 
   useEffect(() => {
+    creditsFetcher.load('/api/ai-credits');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (handleUpgradeRequired(fetcher.data)) return;
     const next = {};
     rules.forEach((r, i) => { next[i] = !existingKeys.has(genericKey(r)); });
     setPicked(next);
@@ -59,7 +91,8 @@ function DescribeTab({ existingKeys, onAddRules, maxOffers }) {
 
   const submit = () => {
     if (!prompt.trim()) return;
-    fetcher.submit({ intent: 'prompt', prompt, maxOffers }, { method: 'POST', action: '/api/pairing-assistant', encType: 'application/json' });
+    // requestId: the idempotency key for this request's AI credit.
+    fetcher.submit({ intent: 'prompt', prompt, maxOffers, requestId: newAiRequestId() }, { method: 'POST', action: '/api/pairing-assistant', encType: 'application/json' });
   };
 
   const chosen = rules.filter((r, i) => picked[i] && !existingKeys.has(genericKey(r)));
@@ -82,10 +115,17 @@ function DescribeTab({ existingKeys, onAddRules, maxOffers }) {
       </InlineStack>
       <InlineStack gap="200" blockAlign="center">
         <Button variant="primary" onClick={submit} loading={loading} disabled={!prompt.trim()}>Suggest rules</Button>
-        <Text as="span" variant="bodyXs" tone="subdued">Uses 1 AI credit. Nothing is saved until you add rules and Save.</Text>
+        <Text as="span" variant="bodyXs" tone="subdued">Uses 1 AI credit, only when the AI turns it into rules. Nothing is saved until you add rules and Save.</Text>
       </InlineStack>
+      <AiCreditsMeter credits={credits} />
 
-      {data?.success === false && <Banner tone="critical">{data.error || 'Something went wrong.'}</Banner>}
+      {data?.success === false && data?.code !== 'PLAN_UPGRADE_REQUIRED' && <Banner tone="critical">{data.error || 'Something went wrong.'}</Banner>}
+      {data?.aiCreditCode === 'RELEASED' && (
+        <Banner tone="info">The AI couldn&apos;t turn that into rules, so no AI credit was used.</Banner>
+      )}
+      {data?.aiCreditCode === 'DUPLICATE_REQUEST' && (
+        <Banner tone="info">This request was already answered, so it wasn&apos;t charged again. Suggestions below were made without AI.</Banner>
+      )}
       {data?.question && !rules.length && <Banner tone="info">{data.question}</Banner>}
       {(data?.warnings || []).length > 0 && (
         <Banner tone="warning">

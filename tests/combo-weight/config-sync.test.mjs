@@ -157,20 +157,38 @@ test('sync on Pro: writes the config, creates the discount with its input variab
   assert.ok(again.state.metafields.some((m) => m.ownerId === 'gid://shopify/DiscountAutomaticNode/5' && m.key === 'combo_weight_vars'));
 });
 
-test('sync on Free and Lite: every plan has every box template, so all of them go live', async () => {
-  for (const plan of ['free', 'lite']) {
-    db.plan = plan;
-    const qty = { ...pricing(), measure: 'quantity', max_grams: 3, tiers: [{ id: 'a', min_grams: 2, type: 'fixed_price', value: 999, label: '' }] };
-    db.templates = [
-      row(12, { layout: 'layout1', weight: qty }),
-      row(18, { layout: 'layout5', extra: { col_1: 'books', tab_count: 1 } }),
-      row(21, { layout: 'layout7', weight: qty, extra: { col_1: 'books', tab_count: 1 } }),
-    ];
-    const admin = fakeAdmin();
-    const result = await sync.syncComboWeightDiscount(admin, nextShop());
-    assert.equal(result.state, 'active', plan);
-    assert.deepEqual(Object.keys(admin.state.config.templates).sort(), ['12', '18', '21'], plan);
-  }
+test('sync on Lite: Product Bundles, so every box template goes live', async () => {
+  db.plan = 'lite';
+  const qty = { ...pricing(), measure: 'quantity', max_grams: 3, tiers: [{ id: 'a', min_grams: 2, type: 'fixed_price', value: 999, label: '' }] };
+  db.templates = [
+    row(12, { layout: 'layout1', weight: qty }),
+    row(18, { layout: 'layout5', extra: { col_1: 'books', tab_count: 1 } }),
+    row(21, { layout: 'layout7', weight: qty, extra: { col_1: 'books', tab_count: 1 } }),
+  ];
+  const admin = fakeAdmin();
+  const result = await sync.syncComboWeightDiscount(admin, nextShop());
+  assert.equal(result.state, 'active');
+  assert.deepEqual(Object.keys(admin.state.config.templates).sort(), ['12', '18', '21']);
+});
+
+test('sync on Free: no Product Bundles, so no box discount goes live (downgrade clears it)', async () => {
+  const qty = { ...pricing(), measure: 'quantity', max_grams: 3, tiers: [{ id: 'a', min_grams: 2, type: 'fixed_price', value: 999, label: '' }] };
+  db.templates = [
+    row(12, { layout: 'layout1', weight: qty }),
+    row(21, { layout: 'layout7', weight: qty, extra: { col_1: 'books', tab_count: 1 } }),
+  ];
+  const admin = fakeAdmin();
+  const shop = nextShop();
+  db.plan = 'lite';
+  await sync.syncComboWeightDiscount(admin, shop);
+  assert.deepEqual(Object.keys(admin.state.config.templates).sort(), ['12', '21'], 'live on Lite');
+
+  db.plan = 'free'; // a new shop key: the plan is cached per shop for 30 s
+  const result = await sync.syncComboWeightDiscount(admin, `free-${shop}`);
+  assert.equal(result.state, 'plan_locked');
+  assert.match(result.message, /Lite or Starter/);
+  assert.deepEqual(result.included, []);
+  assert.deepEqual(admin.state.config.templates, {}, 'the checkout Function no longer discounts any box');
 });
 
 test('sync on Growth: all three box templates and older Classic tiers go live', async () => {

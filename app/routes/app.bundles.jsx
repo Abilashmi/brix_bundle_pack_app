@@ -1,18 +1,25 @@
-import { Outlet, useRouteError } from 'react-router';
+import { Outlet, useRouteError, useLoaderData } from 'react-router';
 import '../components/customization/customization.css';
 import { boundary } from '@shopify/shopify-app-react-router/server';
 import { authenticate } from '../shopify.server';
 import { getDb } from '../services/db.server';
 import { syncComboWeightIfNeeded } from '../services/combo-weight-shopify.server';
+import { lockedModuleState, denyUnlessFeature } from '../services/plan-permissions.server';
+import LockedModule from '../components/plan/LockedModule';
 
+// Product Bundles (Build a Combo) are in Lite and Starter: on Free the upgrade
+// screen shows instead of the builder, and the nested loaders return
+// { locked: true } before loading anything.
 export const loader = async ({ request }) => {
-  await authenticate.admin(request);
-  return {};
+  const { admin, session } = await authenticate.admin(request);
+  return (await lockedModuleState(session.shop, 'product_bundles', admin)) || { locked: false };
 };
 
 export const action = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
+  const denied = await denyUnlessFeature(shop, 'product_bundles', { admin });
+  if (denied) return denied;
   const formData = await request.formData();
   const intent = formData.get('intent');
   const id = formData.get('id');
@@ -49,6 +56,8 @@ export const action = async ({ request }) => {
 };
 
 export default function AppBundlesLayout() {
+  const { locked } = useLoaderData();
+  if (locked) return <LockedModule title="Build a Combo" featureKey="product_bundles" />;
   return <Outlet />;
 }
 

@@ -19,8 +19,10 @@ import { useCurrency } from '../components/CurrencyContext';
 import ProductPickerBody from '../components/shared/ProductPickerBody';
 import PairingAssistant, { PAIRING_EXAMPLES } from '../components/shared/PairingAssistant';
 import { toFbtRule, fbtRuleKey } from '../utils/pairing.shared';
-import { getShopPlan } from '../services/plan-permissions.server';
+import { getShopPlan, lockedModuleState, denyUnlessFeature, checkFeaturePermission, planUpgradeResponse } from '../services/plan-permissions.server';
 import { canPublishFeature } from '../config/plans';
+import LockedModule from '../components/plan/LockedModule';
+import AiCreditsMeter, { newAiRequestId } from '../components/plan/AiCreditsMeter';
 import {
   ensureFbtRulesSourceColumn, rebuildFbtLegacyConditionForMode, generateAiFbtRules, ensureFbtAiInstructionColumns, ensureFbtOfferColumns,
   ensureFbtInteractionColumn, cleanFbtInteraction,
@@ -28,7 +30,7 @@ import {
 import { syncFbtOfferDiscount } from '../services/fbt-offer-shopify.server';
 import { sanitizeFbtOffer, sanitizeRuleOffer, fbtOfferText, fbtOfferSavings, FBT_OFFER_TEXT_DEFAULT } from '../utils/fbt-offer.shared';
 import { resolveFbtInstructions } from '../services/pairing-assistant.server';
-import { checkAndConsumeCredit } from '../services/ai-credits.server';
+import { createAiCreditSession, getCreditStatus } from '../services/ai-credits.server';
 import { withTimeout } from '../utils/with-timeout';
 import { ColorField } from '../components/shared/ColorField';
 import AppSaveBar from '../components/shared/AppSaveBar';
@@ -68,6 +70,10 @@ function toTriggerScopeEnum(displayScope) {
 export const loader = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
+  // Frequently Bought Together is a Starter feature: other plans get the
+  // upgrade screen, and nothing of the editor is loaded.
+  if (await lockedModuleState(shop, 'frequently_bought_together', admin)) return { locked: true };
+  const aiCreditsPromise = getCreditStatus(shop).catch(() => null);
 
   // Products (Admin GraphQL), FBT config (MySQL), and theme-embed detection
   // (2 sequential Shopify REST calls) are all independent of each other, so
@@ -283,6 +289,7 @@ export const loader = async ({ request }) => {
     manualRules,
     aiRules,
     fbtEmbedEnabled,
+    aiCredits: await aiCreditsPromise,
     // Surfaces the null-check the query above already does — `fbtConfig` is
     // only non-null once a real row was found in fbt_widget_settings/legacy
     // fbt_widget. Needed because the object returned below always has a
@@ -305,7 +312,15 @@ export const loader = async ({ request }) => {
 export const action = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
+  const denied = await denyUnlessFeature(shop, 'frequently_bought_together', { admin });
+  if (denied) return denied;
   const body = await request.json();
+  // AI-created offers (AI mode) are BRIX AI: checked before anything is written.
+  if (body.mode === 'ai' || (!body.mode && body.aiEnabled)) {
+    const aiPermission = await checkFeaturePermission(shop, 'brix_ai');
+    if (!aiPermission.allowed) return planUpgradeResponse('brix_ai', aiPermission.currentPlan);
+  }
+  let aiCreditOutcome = null;
   try {
     const templates = body.templates || {};
     const manualRules = body.manualRules || [];
@@ -398,11 +413,15 @@ export const action = async ({ request }) => {
         let instructions = null;
         if (aiInstructions) {
           const [cachedRows] = await db.execute('SELECT ai_instruction_rules FROM fbt_widget_settings WHERE shop_domain = ? LIMIT 1', [shop]);
+          // 1 AI credit, kept only when the instructions became rules (a retry
+          // with the same aiRequestId is never charged twice).
+          const aiCredit = createAiCreditSession(shop, { requestKey: body.aiRequestId, feature: 'fbt_ai_instructions' });
           instructions = await resolveFbtInstructions(admin, shop, aiInstructions, {
             maxOffers: aiProductCount,
             cached: parseJson(cachedRows[0]?.ai_instruction_rules, null),
-            consumeCredit: async () => (await checkAndConsumeCredit(shop, admin)).allowed !== false,
+            aiCredit,
           });
+          aiCreditOutcome = aiCredit.outcome;
           if (instructions.cacheable) {
             await db.execute('UPDATE fbt_widget_settings SET ai_instruction_rules = ? WHERE shop_domain = ?', [
               JSON.stringify({ hash: instructions.hash, rules: instructions.rules, warnings: instructions.warnings }), shop,
@@ -473,7 +492,8 @@ export const action = async ({ request }) => {
     }
     const offerSync = await syncFbtOfferDiscount(admin, shop);
 
-    return { success: true, aiCoverage, offerSync };
+    const aiCredits = aiCreditOutcome ? await getCreditStatus(shop).catch(() => null) : null;
+    return { success: true, aiCoverage, offerSync, aiCredits, aiCreditCode: aiCreditOutcome?.code || null };
   } catch (e) {
     console.error('[FBT action] DB write:', e.message);
     return { success: false, error: e.message };
@@ -890,12 +910,15 @@ function SetupTourPointer({ targetRef, stepNumber, totalSteps, title, desc, next
 /* ─── COMPONENT ───────────────────────────────────────────────────────────── */
 // Shopify's save bar Discard rebuilds the page from its loaded settings (reloaded by React Router after every save); reloading the admin iframe isn't safe.
 export default function FBTPage() {
+  const { locked } = useLoaderData();
   const [resetKey, setResetKey] = useState(0);
+  if (locked) return <LockedModule title="Frequently Bought Together" featureKey="frequently_bought_together" />;
   return <FBTEditor key={resetKey} onDiscard={() => setResetKey((k) => k + 1)} />;
 }
 
 function FBTEditor({ onDiscard }) {
-  const { shop, fbtConfig, allProducts: loadedProducts, manualRules: initialRules, aiRules = [], fbtEmbedEnabled, hasSavedFbtConfig } = useLoaderData();
+  const { shop, fbtConfig, allProducts: loadedProducts, manualRules: initialRules, aiRules = [], fbtEmbedEnabled, hasSavedFbtConfig, aiCredits: loadedAiCredits } = useLoaderData();
+  const [aiCredits, setAiCredits] = useState(loadedAiCredits || null);
   // The store's first 50 products + products picked through the modal's search.
   const [foundProducts, setFoundProducts] = useState([]);
   const allProducts = useMemo(() => {
@@ -907,7 +930,7 @@ function FBTEditor({ onDiscard }) {
   }, []);
   const { symbol: currencySymbol } = useCurrency();
   const fetcher = useFetcher();
-  const { canPublishFeature } = usePlan();
+  const { canPublishFeature, handleUpgradeRequired } = usePlan();
   const fbtPublishable = canPublishFeature('fbt');
 
   /* state */
@@ -1245,7 +1268,10 @@ function FBTEditor({ onDiscard }) {
   useEffect(() => {
     if (!fetcher.data || fetcher.data === lastToastedFetcherDataRef.current) return;
     lastToastedFetcherDataRef.current = fetcher.data;
+    // The plan no longer includes this (e.g. downgraded in another tab): the upgrade modal explains.
+    if (handleUpgradeRequired(fetcher.data)) return;
     setToastActive(true);
+    if (fetcher.data?.aiCredits) setAiCredits(fetcher.data.aiCredits);
     if (fetcher.data?.success) {
       setHasChanges(false);
       if (configMode === 'ai') setAiConfigured(true);
@@ -1256,7 +1282,7 @@ function FBTEditor({ onDiscard }) {
       // not just that the accordion was opened and closed again.
       try { localStorage.setItem(fbtKey('cn_fbt_setup_customized'), '1'); } catch {}
     }
-  }, [fetcher.data, configMode]);
+  }, [fetcher.data, configMode, handleUpgradeRequired]);
 
   const mark = () => setHasChanges(true);
   const toggleSection = useCallback((id) => setOpenSection(p => p === id ? null : id), []);
@@ -1347,6 +1373,8 @@ function FBTEditor({ onDiscard }) {
         widgetPlacement,
         ...curSettings,
         shop,
+        // Idempotency key for the AI credit this save may use (a retry of it isn't charged again).
+        aiRequestId: newAiRequestId(),
         ...overrides,
       },
       { method: 'POST', encType: 'application/json' }
@@ -1806,8 +1834,9 @@ function FBTEditor({ onDiscard }) {
                           maxLength={2000}
                           autoComplete="off"
                           placeholder={'e.g. Always show socks with joggers\nFor the Summer collection, recommend what customers usually buy with each product'}
-                          helpText="Followed first for the products you name; AI fills in every other product. Saving changed instructions applies them (1 AI credit); Regenerate applies them again."
+                          helpText="Followed first for the products you name; AI fills in every other product. Saving changed instructions applies them (1 AI credit, only when they turn into rules); Regenerate applies them again."
                         />
+                        <AiCreditsMeter credits={aiCredits} />
                         <InlineStack gap="150" wrap>
                           {PAIRING_EXAMPLES.map((ex) => (
                             <Button key={ex} size="micro" variant="tertiary" onClick={() => { setAiInstructions((p) => (p.trim() ? `${p.trim()}\n${ex}` : ex)); mark(); }}>{ex}</Button>

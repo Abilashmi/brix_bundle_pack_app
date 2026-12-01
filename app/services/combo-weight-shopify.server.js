@@ -407,11 +407,12 @@ export async function storefrontWeightPricing({ shop, admin, templateId, active,
 
 /* ── sync ──────────────────────────────────────────────────────────────────── */
 
+// Box pricing is part of Product Bundles (Lite and Starter, see config/plans.js).
 const PLAN_LOCKED_REASONS = {
-  combo_quantity_pricing: 'Quantity Box pricing goes live on the Starter plan.',
-  combo_weight_pricing: 'Weight Box pricing goes live on the Growth plan.',
-  combo_value_pricing: 'Value Box pricing goes live on the Growth plan.',
-  combo_tier_pricing: 'Tiered progress-bar pricing goes live on the Growth plan.',
+  combo_quantity_pricing: 'Quantity Box pricing goes live with Product Bundles on the Lite or Starter plan.',
+  combo_weight_pricing: 'Weight Box pricing goes live with Product Bundles on the Lite or Starter plan.',
+  combo_value_pricing: 'Value Box pricing goes live with Product Bundles on the Lite or Starter plan.',
+  combo_tier_pricing: 'Tiered progress-bar pricing goes live with Product Bundles on the Lite or Starter plan.',
 };
 
 const TEMPLATE_REASONS = {

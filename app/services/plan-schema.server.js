@@ -35,6 +35,30 @@ export async function ensurePlanTables(db) {
   if (!existing.includes('pending_billing_interval')) {
     alterations.push('ADD COLUMN `pending_billing_interval` VARCHAR(10) NULL DEFAULT NULL');
   }
+  // The verified Shopify subscription behind plan_key (written only from
+  // Shopify's own subscription state, see plan-permissions.server.js). Older
+  // shops tables (created by BRIX Convert's PHP) may not have them yet.
+  if (!existing.includes('subscription_id')) {
+    alterations.push('ADD COLUMN `subscription_id` VARCHAR(255) NULL DEFAULT NULL');
+  }
+  if (!existing.includes('subscription_status')) {
+    alterations.push('ADD COLUMN `subscription_status` VARCHAR(50) NULL DEFAULT NULL');
+  }
+  if (!existing.includes('subscription_updated_at')) {
+    alterations.push('ADD COLUMN `subscription_updated_at` DATETIME NULL DEFAULT NULL');
+  }
+  if (!existing.includes('trial_ends_on')) {
+    alterations.push('ADD COLUMN `trial_ends_on` DATE NULL DEFAULT NULL');
+  }
+  // Renewal date of the current billing period (AppSubscription.currentPeriodEnd).
+  if (!existing.includes('current_period_end')) {
+    alterations.push('ADD COLUMN `current_period_end` DATETIME NULL DEFAULT NULL');
+  }
+  // Start of the shop's AI credit cycles (30 days each): the subscription's
+  // start, reset when a new subscription becomes active.
+  if (!existing.includes('credit_cycle_anchor')) {
+    alterations.push('ADD COLUMN `credit_cycle_anchor` DATETIME NULL DEFAULT NULL');
+  }
   if (alterations.length > 0) {
     await db.execute(`ALTER TABLE shops ${alterations.join(', ')}`);
   }
@@ -70,6 +94,48 @@ export async function ensurePlanTables(db) {
       updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (id),
       UNIQUE KEY uniq_shop_period (shop_domain, period_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  // AI prompt-based update credits: one row per shop per 30-day cycle, holding
+  // the plan's allocation and what was used. credits_used only ever moves by a
+  // conditional UPDATE (credits_used < credits_allocated), so it can never pass
+  // the allocation or go below zero.
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS ai_credit_cycles (
+      id                 BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      shop_domain        VARCHAR(255) NOT NULL,
+      cycle_start        DATETIME NOT NULL,
+      cycle_end          DATETIME NOT NULL,
+      plan_key           VARCHAR(20) NOT NULL,
+      credits_allocated  INT NOT NULL DEFAULT 0,
+      credits_used       INT NOT NULL DEFAULT 0,
+      created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_shop_cycle (shop_domain, cycle_start)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  // Every AI credit use: reserved before the AI call, committed when the
+  // update succeeded, released (given back) when it failed. request_key is the
+  // caller's idempotency key, so a retried request never costs a second credit.
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS ai_credit_ledger (
+      id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      shop_domain   VARCHAR(255) NOT NULL,
+      request_key   VARCHAR(80) NOT NULL,
+      cycle_start   DATETIME NOT NULL,
+      feature       VARCHAR(40) NOT NULL,
+      credits       INT NOT NULL DEFAULT 1,
+      status        VARCHAR(12) NOT NULL DEFAULT 'reserved',
+      detail        VARCHAR(255) NULL,
+      created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_shop_request (shop_domain, request_key),
+      INDEX idx_shop_cycle (shop_domain, cycle_start),
+      INDEX idx_shop_status (shop_domain, status)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 

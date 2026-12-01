@@ -1,14 +1,19 @@
 import { authenticate } from "../shopify.server";
-import { confirmPlanFromWebhook } from "../services/plan-permissions.server";
-import { normalizeBillingInterval } from "../config/plans";
-import { loadWeightTemplates, syncComboWeightDiscount } from "../services/combo-weight-shopify.server";
+import { applySubscriptionWebhook } from "../services/plan-permissions.server";
+import { applyPlanToShop } from "../services/plan-sync.server";
 
 /**
- * Webhook: app_subscriptions/update
- * Triggered when a subscription status changes.
- * Resolves the shop's canonical plan_key (promoting the pending_plan_key
- * recorded by app.subscribe.jsx's action when the subscription becomes
- * active).
+ * Webhook: app_subscriptions/update — a subscription's status changed.
+ *
+ * The plan is set only from Shopify's own subscription state
+ * (applySubscriptionWebhook in plan-permissions.server.js):
+ *   ACTIVE                 → the shop gets that subscription's plan
+ *   PENDING / ACCEPTED     → nothing (clicked, not approved: never unlocks)
+ *   CANCELLED / DECLINED / EXPIRED / FROZEN of the subscription in force
+ *                          → re-read from Shopify; no other ACTIVE one = Free
+ *   the same for an old or never-approved subscription → ignored
+ * Works whatever order Shopify delivers a plan switch's two events in.
+ * When the plan changed, the checkout discounts follow it (plan-sync.server.js).
  */
 export async function action({ request }) {
   if (request.method !== "POST") {
@@ -17,80 +22,28 @@ export async function action({ request }) {
 
   try {
     const { shop, payload, admin } = await authenticate.webhook(request);
-
     if (!shop) {
       console.error("[Webhook] No shop found");
       return new Response("Unauthorized", { status: 401 });
     }
 
-    console.log(`[Webhook] app_subscriptions/update raw payload for ${shop}:`, JSON.stringify(payload));
+    // Shopify nests the subscription under `app_subscription` (snake_case fields).
+    const sub = payload?.app_subscription || payload || {};
+    console.log(`[Webhook] app_subscriptions/update for ${shop}: status=${sub.status}, name=${sub.name}, id=${sub.admin_graphql_api_id}`);
 
-    // Shopify's app_subscriptions/update payload nests the subscription
-    // under `app_subscription` (snake_case fields) rather than at the top
-    // level — verified via the raw payload log above.
-    const sub = payload.app_subscription || payload;
-    const { admin_graphql_api_id: id, name, status, billing_on, trial_ends_on, plan_handle } = sub;
+    const result = await applySubscriptionWebhook(shop, sub, admin);
+    console.log(`[Webhook] ${shop}: ${result.action} → plan ${result.previousPlanKey} → ${result.planKey}`);
 
-    console.log(`[Webhook] app_subscriptions/update for ${shop}: status=${status}, plan=${name}, plan_handle=${plan_handle}`);
+    if (result.changed && admin) {
+      const synced = await applyPlanToShop(admin, shop);
+      console.log(`[Webhook] ${shop}: checkout discounts synced for ${synced.planKey}`);
+    }
 
-    const { interval, otherActive } = await readSubscriptionContext(admin, id, sub.interval);
-    const planKey = await confirmPlanFromWebhook(shop, status, plan_handle, { interval, otherActive });
-
-    // Weight-priced combos are Pro only: a plan change turns their checkout
-    // discount on or off. Never throws; skipped for shops without any.
-    await syncWeightCombosForPlan(shop, admin);
-
-    return new Response(JSON.stringify({ success: true, plan_key: planKey }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
+    return Response.json({ success: true, plan_key: result.planKey });
   } catch (error) {
+    // A thrown Response is authenticate.webhook rejecting the request (bad HMAC).
+    if (error instanceof Response) return error;
     console.error("[Webhook] Error:", error);
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
-}
-
-// The subscription's billing interval (monthly | annual: a yearly plan bills
-// no usage, see billsUsage in app/config/plans.js) and whether the shop has
-// another ACTIVE subscription than this one (a plan being replaced). From
-// the payload when it says, else from the Admin API; never throws.
-async function readSubscriptionContext(admin, id, payloadInterval) {
-  let interval = payloadInterval ? normalizeBillingInterval(payloadInterval) : null;
-  let otherActive = false;
-  if (!admin) return { interval, otherActive };
-  try {
-    const res = await admin.graphql(`
-      query SubscriptionContext($id: ID!) {
-        node(id: $id) {
-          ... on AppSubscription {
-            lineItems { plan { pricingDetails { __typename ... on AppRecurringPricing { interval } } } }
-          }
-        }
-        currentAppInstallation { activeSubscriptions { id status } }
-      }
-    `, { variables: { id } });
-    const data = await res.json();
-    const recurring = (data.data?.node?.lineItems || [])
-      .find((li) => li.plan?.pricingDetails?.__typename === 'AppRecurringPricing');
-    if (!interval) interval = normalizeBillingInterval(recurring?.plan?.pricingDetails?.interval);
-    otherActive = (data.data?.currentAppInstallation?.activeSubscriptions || [])
-      .some((s) => s.id !== id && String(s.status || '').toUpperCase() === 'ACTIVE');
-  } catch (err) {
-    console.error("[Webhook] subscription context failed:", err.message);
-  }
-  return { interval, otherActive };
-}
-
-async function syncWeightCombosForPlan(shop, admin) {
-  if (!admin) return;
-  try {
-    if (!(await loadWeightTemplates(shop)).length) return;
-    const result = await syncComboWeightDiscount(admin, shop);
-    console.log(`[Webhook] combo weight pricing for ${shop}: ${result.state}`);
-  } catch (err) {
-    console.error("[Webhook] combo weight sync failed:", err.message);
+    return Response.json({ error: error.message }, { status: 500 });
   }
 }

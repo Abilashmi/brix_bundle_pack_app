@@ -1,6 +1,6 @@
 import { authenticate } from '../shopify.server';
 import { getFeatureState } from '../config/plans';
-import { getShopPlan } from '../services/plan-permissions.server';
+import { getShopPlan, planUpgradeResponse } from '../services/plan-permissions.server';
 import { getShopCurrency } from '../utils/currency.server';
 import { PackError, packErrorResponse, getPack, listPacks, listActivePacks, savePack, deletePack, setPackStatus, parsePackId, productsWithOwnPack } from '../services/packs.server';
 import { fetchProduct, verifyProductVariant, verifyPackCoverage, verifyExtraProducts, verifyComboTiers, verifyAppliesTo, fetchCollectionProducts, hydratePacks, syncCheckoutDiscount, getCheckoutDiscountStatus } from '../services/packs-shopify.server';
@@ -14,10 +14,13 @@ import { VALID_TEMPLATES, calculateTier, calculateComboTier, resolveSaveStatus, 
  * requested status is only ever a request, never trusted.
  */
 
+// Product Packs are in Lite and Starter. A shop whose plan doesn't include
+// them gets the structured PLAN_UPGRADE_REQUIRED 403 for every request here.
 async function context(request) {
   const { admin, session } = await authenticate.admin(request);
   const planKey = await getShopPlan(session.shop, admin);
   const planState = getFeatureState(planKey, 'packs');
+  if (planState === 'locked') throw planUpgradeResponse('product_packs', planKey);
   return { admin, shop: session.shop, planKey, planState };
 }
 

@@ -11,15 +11,18 @@ import {
 } from '../../app/utils/combo-weight.shared.js';
 import { CLASSIC_DESIGNS, isClassicLayout, designCollections, switchComboDesign } from '../../app/utils/combo-design.shared.js';
 
-test('box pricing feature per template; every plan publishes all of them', () => {
+test('box pricing feature per template; every box template is Product Bundles (Lite and Starter)', () => {
   assert.equal(boxPricingFeature('layout7'), 'combo_quantity_pricing');
   assert.equal(boxPricingFeature('layout5'), 'combo_weight_pricing');
   assert.equal(boxPricingFeature('layout6'), 'combo_value_pricing');
   for (const layout of ['layout1', 'layout2', 'layout4', undefined]) assert.equal(boxPricingFeature(layout), 'combo_tier_pricing', String(layout));
 
   const can = (plan, layout) => canPublishFeature(plan, boxPricingFeature(layout));
-  for (const plan of ['free', 'lite', 'starter', 'growth', 'pro']) {
-    assert.deepEqual(['layout7', 'layout5', 'layout6', 'layout1'].map((l) => can(plan, l)), [true, true, true, true], plan);
+  const layouts = ['layout7', 'layout5', 'layout6', 'layout1'];
+  assert.deepEqual(layouts.map((l) => can('free', l)), [false, false, false, false], 'free');
+  // Lite, Starter, and the legacy Growth / Pro plans (Starter's features).
+  for (const plan of ['lite', 'starter', 'growth', 'pro']) {
+    assert.deepEqual(layouts.map((l) => can(plan, l)), [true, true, true, true], plan);
   }
 });
 
