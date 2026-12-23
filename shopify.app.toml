@@ -10,6 +10,16 @@ name = "Customprinter1"
 [build]
 automatically_update_urls_on_dev = true
 
+[network_access]
+# Required for apps with a theme app extension (see the same section in shopify.app.combo-forge.toml for details).
+# Outside servers the storefront code in extensions/brix-storefront contacts. This dev app has no fixed server: its
+# address is the random `shopify app dev` tunnel, which the dev preview only warns about in the browser console.
+allowed_sources = [
+  "https://cdn.jsdelivr.net",
+  "https://fonts.googleapis.com",
+  "https://fonts.gstatic.com",
+]
+
 [webhooks]
 api_version = "2026-07"
 

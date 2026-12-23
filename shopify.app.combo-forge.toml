@@ -1,5 +1,5 @@
 # LIVE APP: "The Combo Forge" (real merchants). Pulled from Shopify with `shopify app config link` on 2026-11-25,
-# unchanged except for the [build] section at the end. Since 2026-11-27 the owner develops on this app only: on the
+# unchanged except for the [network_access] and [build] sections at the end. Since 2026-11-27 the owner develops on this app only: on the
 # owner's machine it is the CLI default (`shopify app config use combo-forge`, stored locally by the CLI, not in
 # git), so plain `shopify app dev` / `shopify app deploy` use THIS file there. Elsewhere shopify.app.toml
 # (development app "Customprinter1") stays the default; `npm run dev:combo-forge` picks this file explicitly.
@@ -54,6 +54,24 @@ redirect_urls = [
 url = "https://int.thecomboforge.com"
 subpath = "combo"
 prefix = "apps"
+
+[network_access]
+# Added 2026-12-23. Shopify requires this for apps with a theme app extension or an app proxy (`shopify app dev`
+# refuses to start without it; deploys without it are rejected since 2026-12-08). It lists every outside server the
+# storefront code in extensions/brix-storefront contacts. Leave out the extension's own assets, the app proxy and
+# Shopify domains. Rules: lowercase https:// origin, no path, no trailing slash, at most 30 entries.
+#   - combo-forge.fly.dev: the app server (= application_url). The theme blocks fetch /api/*-storefront from, and
+#     load combo-page.js from, the address in the app metafield brix.app_url (= SHOPIFY_APP_URL of the running
+#     server). Change this line together with a hosting switch. During `shopify app dev` that address is the random
+#     dev tunnel, which is not listed: the dev preview only warns about it in the browser console.
+#   - cdn.jsdelivr.net: confetti script (assets/cart_drawer_inline.js).
+#   - fonts.googleapis.com + fonts.gstatic.com: Google Fonts in the FBT widget (assets/fbt_widget_render.js).
+allowed_sources = [
+  "https://combo-forge.fly.dev",
+  "https://cdn.jsdelivr.net",
+  "https://fonts.googleapis.com",
+  "https://fonts.gstatic.com",
+]
 
 [build]
 # On (2026-11-27): the app is managed in the Dev Dashboard, where `shopify app dev` updates the app URL only on the
